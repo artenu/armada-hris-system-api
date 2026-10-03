@@ -32,7 +32,12 @@ const envSchema = z.object({
     .number()
     .int()
     .positive()
-    .default(10)
+    .default(10),
+
+  JWT_ACCESS_SECRET: z.string().min(32).optional(),
+  JWT_ACCESS_TTL: z.string().regex(/^[1-9]\d*[smhd]$/).default('15m'),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
+  REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token')
 })
 
 const parsed = envSchema.safeParse(process.env)

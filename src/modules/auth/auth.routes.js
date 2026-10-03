@@ -1,0 +1,12 @@
+import { authenticate } from '../../middleware/authenticate.js'
+import { loginController, meController, refreshController, logoutController } from './auth.controller.js'
+
+export async function authRoutes(app) {
+  app.decorateRequest('authUserId', null)
+  app.post('/api/auth/login', {
+    config: { rateLimit: { max: 5, timeWindow: '1 minute' } }
+  }, loginController)
+  app.get('/api/auth/me', { preHandler: authenticate }, meController)
+  app.post('/api/auth/refresh', refreshController)
+  app.post('/api/auth/logout', logoutController)
+}

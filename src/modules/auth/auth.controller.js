@@ -1,0 +1,77 @@
+import { env } from '../../config/env.js'
+import { loginSchema } from './auth.schema.js'
+import { login, getMe, refresh, logout, LoginError } from './auth.service.js'
+import { ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS } from './auth.tokens.js'
+
+export async function loginController(request, reply) {
+  if (!env.JWT_ACCESS_SECRET) {
+    return reply.code(503).send({ error: 'AUTH_NOT_CONFIGURED' })
+  }
+
+  const parsed = loginSchema.safeParse(request.body)
+  if (!parsed.success) {
+    return reply.code(400).send({ error: 'INVALID_REQUEST' })
+  }
+
+  try {
+    const result = await login(parsed.data, (payload) =>
+      reply.jwtSign(payload, { expiresIn: ACCESS_TOKEN_SECONDS }))
+
+    setRefreshCookie(reply, result.refreshToken)
+
+    return { access_token: result.accessToken, token_type: 'Bearer',
+      expires_in: ACCESS_TOKEN_SECONDS, user: result.user }
+  } catch (error) {
+    if (error instanceof LoginError) {
+      return reply.code(error.statusCode).send({ error: error.code })
+    }
+    throw error
+  }
+}
+
+function setRefreshCookie(reply, rawToken) {
+  reply.setCookie(env.REFRESH_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/api/auth',
+    maxAge: REFRESH_TOKEN_SECONDS
+  })
+}
+
+export async function meController(request, reply) {
+  try {
+    return { user: await getMe(request.authUserId) }
+  } catch (error) {
+    if (error instanceof LoginError) {
+      return reply.code(error.statusCode).send({ error: error.code })
+    }
+    throw error
+  }
+}
+
+export async function refreshController(request, reply) {
+  if (!env.JWT_ACCESS_SECRET) {
+    return reply.code(503).send({ error: 'AUTH_NOT_CONFIGURED' })
+  }
+  try {
+    const result = await refresh(
+      request.cookies?.[env.REFRESH_COOKIE_NAME],
+      (payload) => reply.jwtSign(payload, { expiresIn: ACCESS_TOKEN_SECONDS })
+    )
+    setRefreshCookie(reply, result.refreshToken)
+    return { access_token: result.accessToken, token_type: 'Bearer',
+      expires_in: ACCESS_TOKEN_SECONDS }
+  } catch (error) {
+    if (error instanceof LoginError) {
+      return reply.code(error.statusCode).send({ error: error.code })
+    }
+    throw error
+  }
+}
+
+export async function logoutController(request, reply) {
+  await logout(request.cookies?.[env.REFRESH_COOKIE_NAME])
+  reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/api/auth' })
+  return reply.code(204).send()
+}

@@ -12,3 +12,23 @@ Thumbs.db
 
 database/private/
 database/backups/
+
+# Local migration exports and database backups
+auth_users_migration.csv
+*.backup
+*.dump
+*.pgdump
+*.sql
+!/database/baseline/*.sql
+!/database/migrations/*.sql
+*.sql.gz
+*.sql.zst
+*.sql.zip
+/*backup*.sql
+/*dump*.sql
+/backups/
+/dumps/
+
+# Local copies of application storage objects
+/storage/
+/database/storage/
