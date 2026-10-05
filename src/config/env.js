@@ -37,7 +37,10 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32).optional(),
   JWT_ACCESS_TTL: z.string().regex(/^[1-9]\d*[smhd]$/).default('15m'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
-  REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token')
+  REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token'),
+  FRONTEND_ORIGIN: z.string().url().optional()
+}).refine((value) => value.NODE_ENV !== 'production' || Boolean(value.FRONTEND_ORIGIN), {
+  path: ['FRONTEND_ORIGIN'], message: 'Required in production'
 })
 
 const parsed = envSchema.safeParse(process.env)

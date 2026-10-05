@@ -2,6 +2,7 @@ import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import jwt from '@fastify/jwt'
 import rateLimit from '@fastify/rate-limit'
+import cors from '@fastify/cors'
 
 import { healthRoutes } from './modules/health/health.routes.js'
 import { authRoutes } from './modules/auth/auth.routes.js'
@@ -25,6 +26,10 @@ export function buildApp() {
   })
 
   app.register(cookie)
+  app.register(cors, {
+    origin: env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
+    credentials: true
+  })
   if (env.JWT_ACCESS_SECRET) {
     app.register(jwt, { secret: env.JWT_ACCESS_SECRET })
   }
