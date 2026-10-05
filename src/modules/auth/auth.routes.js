@@ -1,5 +1,5 @@
 import { authenticate } from '../../middleware/authenticate.js'
-import { loginController, meController, refreshController, logoutController } from './auth.controller.js'
+import { loginController, meController, refreshController, logoutController, changeRequiredPasswordController } from './auth.controller.js'
 
 export async function authRoutes(app) {
   app.decorateRequest('authUserId', null)
@@ -9,4 +9,7 @@ export async function authRoutes(app) {
   app.get('/api/auth/me', { preHandler: authenticate }, meController)
   app.post('/api/auth/refresh', refreshController)
   app.post('/api/auth/logout', logoutController)
+  app.post('/api/auth/change-required-password', {
+    preHandler: authenticate
+  }, changeRequiredPasswordController)
 }

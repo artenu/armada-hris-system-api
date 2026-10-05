@@ -1,6 +1,6 @@
 import { env } from '../../config/env.js'
-import { loginSchema } from './auth.schema.js'
-import { login, getMe, refresh, logout, LoginError } from './auth.service.js'
+import { loginSchema, normalizeLoginIdentifier, changeRequiredPasswordSchema } from './auth.schema.js'
+import { login, getMe, refresh, logout, changeRequiredPassword, LoginError } from './auth.service.js'
 import { ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS } from './auth.tokens.js'
 
 export async function loginController(request, reply) {
@@ -12,9 +12,13 @@ export async function loginController(request, reply) {
   if (!parsed.success) {
     return reply.code(400).send({ error: 'INVALID_REQUEST' })
   }
+  const email = normalizeLoginIdentifier(parsed.data.identifier)
+  if (!email) {
+    return reply.code(400).send({ error: 'INVALID_REQUEST' })
+  }
 
   try {
-    const result = await login(parsed.data, (payload) =>
+    const result = await login({ email, password: parsed.data.password }, (payload) =>
       reply.jwtSign(payload, { expiresIn: ACCESS_TOKEN_SECONDS }))
 
     setRefreshCookie(reply, result.refreshToken)
@@ -74,4 +78,22 @@ export async function logoutController(request, reply) {
   await logout(request.cookies?.[env.REFRESH_COOKIE_NAME])
   reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/api/auth' })
   return reply.code(204).send()
+}
+
+export async function changeRequiredPasswordController(request, reply) {
+  const parsed = changeRequiredPasswordSchema.safeParse(request.body)
+  if (!parsed.success) {
+    return reply.code(400).send({ error: 'INVALID_REQUEST' })
+  }
+
+  try {
+    await changeRequiredPassword(request.authUserId, parsed.data.new_password)
+    reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/api/auth' })
+    return { login_required: true }
+  } catch (error) {
+    if (error instanceof LoginError) {
+      return reply.code(error.statusCode).send({ error: error.code })
+    }
+    throw error
+  }
 }

@@ -8,10 +8,16 @@ import { authRoutes } from './modules/auth/auth.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
 
+export const AUTH_LOG_REDACTIONS = [
+  'req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie',
+  'password', 'new_password', 'encrypted_password', 'passwordHash', 'token_hash',
+  'token', 'accessToken', 'refreshToken', 'access_token', 'refresh_token'
+]
+
 export function buildApp() {
   const app = Fastify({
     logger: {
-      redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie', 'password', 'encrypted_password', 'token'],
+      redact: AUTH_LOG_REDACTIONS,
       serializers: {
         req: (request) => ({ method: request.method })
       }

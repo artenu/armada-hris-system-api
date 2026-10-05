@@ -74,3 +74,24 @@ export async function revokeRefreshSessionByHash(tokenHash) {
     WHERE token_hash = $1 AND revoked_at IS NULL
   `, [tokenHash])
 }
+
+export async function updateAuthPassword(client, userId, passwordHash) {
+  const result = await client.query(`
+    UPDATE auth.users
+    SET encrypted_password = $2, updated_at = now()
+    WHERE id = $1 AND deleted_at IS NULL
+  `, [userId, passwordHash])
+  return result.rowCount
+}
+
+export async function completeRequiredPasswordChange(client) {
+  await client.query('SELECT public.complete_required_password_change()')
+}
+
+export async function revokeAllRefreshSessions(client, userId) {
+  await client.query(`
+    UPDATE auth.refresh_sessions
+    SET revoked_at = now(), last_used_at = now()
+    WHERE user_id = $1 AND revoked_at IS NULL
+  `, [userId])
+}

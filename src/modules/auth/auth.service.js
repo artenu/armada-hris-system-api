@@ -12,6 +12,8 @@ export class LoginError extends Error {
 
 const denied = () => new LoginError(401, 'INVALID_CREDENTIALS')
 const unauthorized = () => new LoginError(401, 'UNAUTHORIZED')
+// New hashes use bcrypt cost 12; bcrypt.compare continues to read legacy hashes.
+export const PASSWORD_BCRYPT_COST = 12
 
 function authUserAllowed(user) {
   return user && !user.deleted_at && !user.is_anonymous &&
@@ -121,4 +123,27 @@ export async function logout(rawToken, repo = repository) {
   if (rawToken) {
     await repo.revokeRefreshSessionByHash(hashRefreshToken(rawToken))
   }
+}
+
+export async function changeRequiredPassword(userId, newPassword, repo = repository) {
+  return repo.withUserContext(userId, async (client) => {
+    const authUser = await repo.findAuthUserById(client, userId)
+    const user = await repo.findAppUser(client, userId)
+    if (!authUserAllowed(authUser) || !user || user.status !== 'active') {
+      throw unauthorized()
+    }
+    if (user.mfa_required) {
+      throw new LoginError(403, 'MFA_REQUIRED')
+    }
+    if (!user.must_change_password) {
+      throw new LoginError(403, 'PASSWORD_CHANGE_NOT_REQUIRED')
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, PASSWORD_BCRYPT_COST)
+    if (await repo.updateAuthPassword(client, userId, passwordHash) !== 1) {
+      throw unauthorized()
+    }
+    await repo.completeRequiredPasswordChange(client)
+    await repo.revokeAllRefreshSessions(client, userId)
+  })
 }

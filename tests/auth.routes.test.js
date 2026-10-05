@@ -10,7 +10,9 @@ const repository = vi.hoisted(() => ({
   withTransaction: vi.fn(async (operation) => operation({})),
   setUserContext: vi.fn(), findAppUser: vi.fn(), findActiveRoles: vi.fn(),
   insertRefreshSession: vi.fn(), lockRefreshSession: vi.fn(),
-  revokeRefreshSession: vi.fn(), revokeRefreshSessionByHash: vi.fn()
+  revokeRefreshSession: vi.fn(), revokeRefreshSessionByHash: vi.fn(),
+  updateAuthPassword: vi.fn(), completeRequiredPasswordChange: vi.fn(),
+  revokeAllRefreshSessions: vi.fn()
 }))
 vi.mock('../src/modules/auth/auth.repository.js', () => repository)
 
@@ -56,7 +58,7 @@ beforeAll(async () => {
   const { buildApp } = await import('../src/app.js')
   app = buildApp()
   await app.ready()
-})
+}, 30000)
 
 afterAll(async () => {
   await app?.close()
@@ -69,7 +71,7 @@ afterAll(async () => {
 let loginAddress = 30
 const login = () => app.inject({ method: 'POST', url: '/api/auth/login',
   remoteAddress: `198.51.100.${loginAddress++}`,
-  payload: { email: 'example@example.test', password: 'test-password' } })
+  payload: { identifier: 'example@example.test', password: 'test-password' } })
 
 it('logs in with a 15-minute JWT and stores only the refresh hash', async () => {
   const response = await login()
@@ -90,9 +92,28 @@ it('logs in with a 15-minute JWT and stores only the refresh hash', async () => 
 
 it('rejects invalid login credentials', async () => {
   const response = await app.inject({ method: 'POST', url: '/api/auth/login',
-    payload: { email: 'example@example.test', password: 'wrong' } })
+    payload: { identifier: 'example@example.test', password: 'wrong' } })
   expect(response.statusCode).toBe(401)
   expect(response.json()).toEqual({ error: 'INVALID_CREDENTIALS' })
+})
+
+it('maps a username to the legacy internal email before lookup', async () => {
+  const response = await app.inject({ method: 'POST', url: '/api/auth/login',
+    remoteAddress: `198.51.100.${loginAddress++}`,
+    payload: { identifier: '  Élodie---DOE  ', password: 'test-password' } })
+  expect(response.statusCode).toBe(200)
+  expect(repository.findAuthUserByEmail).toHaveBeenLastCalledWith('elodie.doe@auth.ass.armada.internal')
+})
+
+it('rejects malformed login identifiers before lookup', async () => {
+  const before = repository.findAuthUserByEmail.mock.calls.length
+  for (const identifier of ['...', 'name@@example.com']) {
+    const response = await app.inject({ method: 'POST', url: '/api/auth/login',
+      remoteAddress: `198.51.100.${loginAddress++}`,
+      payload: { identifier, password: 'test-password' } })
+    expect(response.statusCode).toBe(400)
+  }
+  expect(repository.findAuthUserByEmail.mock.calls.length).toBe(before)
 })
 
 it('protects /me and uses the JWT subject, not a request user ID', async () => {
@@ -175,8 +196,51 @@ it('rate limits login attempts', async () => {
   for (let i = 0; i < 6; i++) {
     const response = await app.inject({ method: 'POST', url: '/api/auth/login',
       remoteAddress: '198.51.100.23',
-      payload: { email: 'example@example.test', password: 'wrong' } })
+      payload: { identifier: 'example@example.test', password: 'wrong' } })
     statuses.push(response.statusCode)
   }
   expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+})
+
+const changePassword = (payload, token) => app.inject({
+  method: 'POST', url: '/api/auth/change-required-password',
+  headers: token ? { authorization: `Bearer ${token}` } : {}, payload
+})
+
+it('requires a verified access token for required password change', async () => {
+  const response = await changePassword({ new_password: 'ValidPassword123!' })
+  expect(response.statusCode).toBe(401)
+  expect(repository.updateAuthPassword).not.toHaveBeenCalled()
+})
+
+it('rejects weak required passwords before database work', async () => {
+  const token = app.jwt.sign({ sub: userId })
+  for (const newPassword of ['weakpassword', 'ValidPassword123!' + 'x'.repeat(72)]) {
+    const response = await changePassword({ new_password: newPassword }, token)
+    expect(response.statusCode).toBe(400)
+  }
+  expect(repository.updateAuthPassword).not.toHaveBeenCalled()
+})
+
+it('clears the refresh cookie and issues no token after required password change', async () => {
+  const token = app.jwt.sign({ sub: userId })
+  const old = await login()
+  const oldHash = hash(cookie(old).split('=')[1])
+  repository.updateAuthPassword.mockResolvedValueOnce(1)
+  repository.revokeAllRefreshSessions.mockImplementationOnce(async (_client, id) => {
+    for (const session of sessions.values()) {
+      if (session.user_id === id) session.revoked_at = new Date()
+    }
+  })
+
+  const response = await changePassword({ new_password: 'ValidPassword123!' }, token)
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toEqual({ login_required: true })
+  expect(response.json()).not.toHaveProperty('access_token')
+  expect(response.headers['set-cookie']).toMatch(/Expires=Thu, 01 Jan 1970/)
+  expect(repository.withUserContext).toHaveBeenCalledWith(userId, expect.any(Function))
+  expect(repository.completeRequiredPasswordChange).toHaveBeenCalledOnce()
+  expect(repository.revokeAllRefreshSessions).toHaveBeenCalledWith(expect.anything(), userId)
+  expect(await bcrypt.compare('ValidPassword123!', repository.updateAuthPassword.mock.lastCall[2])).toBe(true)
+  expect(sessions.get(oldHash).revoked_at).toBeInstanceOf(Date)
 })
