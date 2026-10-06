@@ -25,11 +25,18 @@ export const columns = {
   'auth.users': ['id', 'email', 'created_at', 'email_confirmed_at', 'deleted_at', 'banned_until', 'is_anonymous'],
   'public.app_users': ['user_id', 'employee_id', 'email', 'full_name', 'status', 'must_change_password', 'mfa_required'],
   'public.user_roles': ['id', 'user_id', 'role', 'function_code', 'company_id', 'valid_from', 'valid_until', 'granted_by'],
-  'public.attendance_geofences': ['id', 'code', 'name', 'work_location_id', 'latitude', 'longitude', 'radius_m', 'is_active']
+  'public.attendance_geofences': ['id', 'code', 'name', 'work_location_id', 'latitude', 'longitude', 'radius_m', 'is_active'],
+  'public.shifts': ['id','code','name','start_time','end_time','crosses_midnight','late_tolerance_minutes','break_minutes','is_active','logical_code','version_effective_from','is_off'],
+  'public.work_calendars': ['id','code','name','work_location_id','weekdays','effective_from','effective_until','is_active'],
+  'public.weekly_shift_patterns': ['id','code','name','description','is_active','created_by'],
+  'public.weekly_shift_pattern_days': ['pattern_id','weekday','shift_id','is_off'],
+  'public.employee_pattern_assignments': ['id','employee_id','pattern_id','calendar_id','effective_from','effective_until','assigned_by'],
+  'public.request_types': ['id','code','name','description','icon_code','sla_hours','requires_attachment','is_active']
 }
+const operationsTables = Object.keys(columns).slice(-6)
 const usernames = ['dev.employee', 'dev.hcga', 'dev.disabled']
 const environmentKeys = ['DEV_SEED_EMPLOYEE_PASSWORD', 'DEV_SEED_HCGA_PASSWORD', 'DEV_SEED_DISABLED_PASSWORD']
-const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2, 1]
+const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2, 1, 1, 1, 1, 7, 2, 3]
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const requiredRls = ['public.app_users', 'public.user_roles', 'public.employees', 'public.employee_addresses', 'public.attendance_geofences', 'public.attendance_daily', 'public.attendance_raw_logs']
 
@@ -47,8 +54,8 @@ export function validateTarget(config) {
   requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
 }
 export function validateFixture(fixture) {
-  requireCondition(fixture?.version === 2 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
-  requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['logins', 'tables', 'version']), 'INVALID_FIXTURE')
+  requireCondition(fixture?.version === 3 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
+  requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['logins', 'operations', 'tables', 'version']), 'INVALID_FIXTURE')
   requireCondition(isDeepStrictEqual(Object.keys(fixture.tables).sort(), Object.keys(columns).sort()), 'INVALID_FIXTURE_TABLES')
   for (const [index, [table, keys]] of Object.entries(columns).entries()) {
     const rows = fixture.tables[table]
@@ -56,14 +63,16 @@ export function validateFixture(fixture) {
     const ids = new Set()
     for (const row of rows) {
       requireCondition(isDeepStrictEqual(Object.keys(row).sort(), [...keys].sort()), 'INVALID_FIXTURE_COLUMNS')
-      const primaryId = row.id ?? row.user_id
-      requireCondition(uuid.test(primaryId) && !ids.has(primaryId), 'INVALID_FIXTURE_UUID')
+      const primaryId = table==='public.weekly_shift_pattern_days' ? row.pattern_id+':'+row.weekday : row.id ?? row.user_id
+      requireCondition((table==='public.weekly_shift_pattern_days' || uuid.test(primaryId)) && !ids.has(primaryId), 'INVALID_FIXTURE_UUID')
       ids.add(primaryId)
       for (const [key, value] of Object.entries(row)) {
         if ((key === 'id' || key.endsWith('_id')) && value !== null) requireCondition(uuid.test(value), 'INVALID_FIXTURE_UUID')
-        requireCondition(value === null || ['string', 'boolean', 'number'].includes(typeof value), 'INVALID_FIXTURE_VALUE')
+        requireCondition(value === null || ['string', 'boolean', 'number'].includes(typeof value) ||
+          (table==='public.work_calendars' && key==='weekdays' && isDeepStrictEqual(value,[1,2,3,4,5])), 'INVALID_FIXTURE_VALUE')
         if (key.endsWith('_at') || key === 'valid_from') requireCondition(value === null || Number.isFinite(Date.parse(value)), 'INVALID_FIXTURE_DATE')
-        if (key === 'code' || key === 'employee_no') requireCondition(value.startsWith('DEV-'), 'SYNTHETIC_CODES_REQUIRED')
+        if (key === 'code' || key === 'employee_no') requireCondition(value.startsWith('DEV-') ||
+          (table==='public.request_types' && ['LEAVE','ATT_CORR','DEV_SERVICE'].includes(value)), 'SYNTHETIC_CODES_REQUIRED')
       }
     }
   }
@@ -77,11 +86,14 @@ export function validateFixture(fixture) {
     'public.employee_addresses': { employee_id: 'public.employees' },
     'public.app_users': { user_id: 'auth.users' },
     'public.user_roles': { user_id: 'public.app_users' },
-    'public.attendance_geofences': { work_location_id: 'public.work_locations' }
+    'public.attendance_geofences': { work_location_id: 'public.work_locations' },
+    'public.work_calendars': { work_location_id: 'public.work_locations' },
+    'public.weekly_shift_pattern_days': { pattern_id: 'public.weekly_shift_patterns',shift_id:'public.shifts' },
+    'public.employee_pattern_assignments': { employee_id:'public.employees',pattern_id:'public.weekly_shift_patterns',calendar_id:'public.work_calendars' }
   }
   for (const [table, mapping] of Object.entries(references)) {
     for (const row of fixture.tables[table]) {
-      for (const [key, target] of Object.entries(mapping)) requireCondition(Boolean(byId(target, row[key])), 'BROKEN_FIXTURE_LINK')
+      for (const [key, target] of Object.entries(mapping)) requireCondition((table==='public.weekly_shift_pattern_days' && key==='shift_id' && row.is_off && row[key]===null) || Boolean(byId(target, row[key])), 'BROKEN_FIXTURE_LINK')
     }
   }
   for (const [index, login] of fixture.logins.entries()) {
@@ -108,6 +120,10 @@ export function validateFixture(fixture) {
   requireCondition(fixture.tables['public.positions'][0].grade_id === null, 'NO_GRADE_SEED')
   const geofence = fixture.tables['public.attendance_geofences'][0]
   requireCondition(geofence.name.startsWith('DEV ') && geofence.latitude === '0.0000000' && geofence.longitude === '0.0000000' && geofence.radius_m === 100 && geofence.is_active === true, 'FICTIONAL_GEOFENCE_REQUIRED')
+  const employeeIds = fixture.tables['public.employees'].map(row=>row.id)
+  requireCondition(isDeepStrictEqual(fixture.operations,{ employees: employeeIds.map((id,index)=>({ id,manager_id:index===0?employeeIds[1]:null,join_date:'2024-01-01' })) }), 'INVALID_OPERATIONS_RELATIONSHIP')
+  requireCondition(fixture.tables['public.request_types'].every(row=>row.name.startsWith('DEV ') && row.is_active && !row.requires_attachment), 'FICTIONAL_REQUEST_TYPES_REQUIRED')
+  requireCondition(fixture.tables['public.weekly_shift_pattern_days'].every(row=>row.is_off===(row.weekday>5) && row.weekday>=1 && row.weekday<=7), 'INVALID_WORK_WEEK')
   for (const row of fixture.tables['public.employee_addresses']) {
     requireCondition(row.address_type === 'domicile' && row.same_as_ktp === false && row.street_address.startsWith('DEV ') && ['province_code', 'city_code', 'district_code', 'village_code', 'postal_code'].every(key => row[key] === null), 'INVALID_ADDRESS')
   }
@@ -148,12 +164,16 @@ async function inspectState(client, fixture) {
   let matches = true
   let baseMatches = true
   let geofenceEmpty = false
+  let operationsEmpty = true
+  let operationsMatch = true
+  let geofenceMatches = false
   for (const { table_name: table } of catalog.rows) {
     if (Object.hasOwn(columns, table)) {
-      const result = await client.query('SELECT ' + columns[table].map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
+      const result = await client.query('SELECT ' + columns[table].map(key=>['effective_from','effective_until','version_effective_from'].includes(key)?quoteIdentifier(key)+'::text AS '+quoteIdentifier(key):quoteIdentifier(key)).join(',') + ' FROM ' + quoteTable(table))
       empty &&= result.rows.length === 0
       matches &&= sameRows(result.rows, fixture.tables[table])
-      if (table === 'public.attendance_geofences') geofenceEmpty = result.rows.length === 0
+      if (table === 'public.attendance_geofences') { geofenceEmpty = result.rows.length === 0; geofenceMatches=sameRows(result.rows,fixture.tables[table]) }
+      else if (operationsTables.includes(table)) { operationsEmpty &&= result.rows.length===0; operationsMatch &&= sameRows(result.rows,fixture.tables[table]) }
       else baseMatches &&= sameRows(result.rows, fixture.tables[table])
     } else if (table === 'auth.refresh_sessions') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM auth.refresh_sessions WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied', [knownUsers])
@@ -164,6 +184,17 @@ async function inspectState(client, fixture) {
     } else if (table === 'public.attendance_daily' || table === 'public.attendance_raw_logs') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ' WHERE employee_id IS NULL OR NOT (employee_id = ANY($1::uuid[]))) AS occupied', [knownEmployees])
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
+    } else if (['public.employee_leave_balances','public.leave_ledger','public.service_requests'].includes(table)) {
+      const field=table==='public.service_requests'?'requester_id':'employee_id'
+      const result=await client.query('SELECT EXISTS (SELECT 1 FROM '+quoteTable(table)+' WHERE '+field+' IS NULL OR NOT ('+field+' = ANY($1::uuid[]))) AS occupied',[knownEmployees])
+      requireCondition(!result.rows[0].occupied,'NON_SYNTHETIC_DATA')
+    } else if (table==='public.user_notifications') {
+      const result=await client.query('SELECT EXISTS (SELECT 1 FROM public.user_notifications WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied',[knownUsers])
+      requireCondition(!result.rows[0].occupied,'NON_SYNTHETIC_DATA')
+    } else if (['public.approval_steps','public.request_events','public.attendance_corrections'].includes(table)) {
+      const field=table==='public.attendance_corrections'?'service_request_id':'request_id'
+      const result=await client.query('SELECT EXISTS (SELECT 1 FROM '+quoteTable(table)+' x LEFT JOIN public.service_requests r ON r.id=x.'+field+' WHERE r.id IS NULL OR NOT (r.requester_id = ANY($1::uuid[]))) AS occupied',[knownEmployees])
+      requireCondition(!result.rows[0].occupied,'NON_SYNTHETIC_DATA')
     } else {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ') AS occupied')
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
@@ -171,8 +202,14 @@ async function inspectState(client, fixture) {
   }
   const sensitive = await client.query('SELECT EXISTS (SELECT 1 FROM public.employees WHERE id_number IS NOT NULL OR npwp_number IS NOT NULL OR bpjs_health IS NOT NULL OR bpjs_employment IS NOT NULL OR bank_name IS NOT NULL OR bank_account_no IS NOT NULL OR bank_account_name IS NOT NULL OR ptkp_code IS NOT NULL) AS unsafe_employee_data')
   requireCondition(!sensitive.rows[0].unsafe_employee_data, 'NON_SYNTHETIC_DATA')
-  requireCondition(empty || matches || (baseMatches && geofenceEmpty), 'EXISTING_DATA_OR_FIXTURE_DRIFT')
-  return empty ? 'empty' : matches ? 'seeded' : 'attendance-upgrade'
+  const opsRows=await client.query('SELECT id,manager_id,join_date::text AS join_date FROM public.employees ORDER BY id')
+  const opsMatch=sameRows(opsRows.rows,fixture.operations.employees)
+  const legacyOps=sameRows(opsRows.rows,fixture.operations.employees.map(row=>({ id:row.id,manager_id:null,join_date:null })))
+  const allMatch=matches && opsMatch
+  const upgrade=baseMatches && geofenceMatches && operationsEmpty && legacyOps
+  const attendanceUpgrade=baseMatches && geofenceEmpty && opsMatch && operationsMatch
+  requireCondition(empty || allMatch || upgrade || attendanceUpgrade, 'EXISTING_DATA_OR_FIXTURE_DRIFT')
+  return empty ? 'empty' : allMatch ? 'seeded' : upgrade ? 'operations-upgrade' : 'attendance-upgrade'
 }
 
 // Callers supply a credential writer which must create its file exclusively.
@@ -194,18 +231,19 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
       committed = true
       return { status: 'already-seeded' }
     }
-    if (state === 'attendance-upgrade') {
+    if (state === 'attendance-upgrade' || state==='operations-upgrade') {
       await assertIdentity(client)
-      const table = 'public.attendance_geofences'
-      const keys = columns[table]
-      for (const row of fixture.tables[table]) {
-        await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') + ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
+      const targets=state==='attendance-upgrade'?['public.attendance_geofences']:operationsTables
+      for (const table of targets) {
+        const keys=columns[table]
+        for (const row of fixture.tables[table]) await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') + ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
       }
+      if (state==='operations-upgrade') for (const row of fixture.operations.employees) await client.query('UPDATE public.employees SET manager_id=$2,join_date=$3::date WHERE id=$1',[row.id,row.manager_id,row.join_date])
       requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
       commitAttempted = true
       await client.query('COMMIT')
       committed = true
-      return { status: 'attendance-upgraded' }
+      return { status: state==='attendance-upgrade'?'attendance-upgraded':'operations-upgraded' }
     }
     requireCondition(typeof writeCredentials === 'function', 'CREDENTIAL_WRITER_REQUIRED')
     for (const username of usernames) {
@@ -223,6 +261,7 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
         await client.query('INSERT INTO ' + quoteTable(table) + ' (' + insertKeys.map(quoteIdentifier).join(',') + ') VALUES (' + insertKeys.map((_, index) => '$' + (index + 1)).join(',') + ')', values)
       }
     }
+    for (const row of fixture.operations.employees) await client.query('UPDATE public.employees SET manager_id=$2,join_date=$3::date WHERE id=$1',[row.id,row.manager_id,row.join_date])
     requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
     removeCredentials = await writeCredentials(passwords, fixture.logins)
     commitAttempted = true

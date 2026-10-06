@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "logins": [
     {
       "username": "dev.employee",
@@ -16,9 +16,16 @@
   ],
   "tables": {
     "public.attendance_geofences": [
-      { "id": "e87ab9c8-d9e0-47aa-bb76-3b6cc11f4080", "code": "DEV-GEOFENCE",
-        "name": "DEV Fictional Attendance Point", "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
-        "latitude": "0.0000000", "longitude": "0.0000000", "radius_m": 100, "is_active": true }
+      {
+        "id": "e87ab9c8-d9e0-47aa-bb76-3b6cc11f4080",
+        "code": "DEV-GEOFENCE",
+        "name": "DEV Fictional Attendance Point",
+        "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "latitude": "0.0000000",
+        "longitude": "0.0000000",
+        "radius_m": 100,
+        "is_active": true
+      }
     ],
     "public.companies": [
       {
@@ -206,6 +213,160 @@
         "valid_from": "2026-01-01T00:00:00.000Z",
         "valid_until": null,
         "granted_by": null
+      }
+    ],
+    "public.shifts": [
+      {
+        "id": "a1000000-0000-4000-8000-000000000001",
+        "code": "DEV-DAY",
+        "name": "DEV Day Shift",
+        "start_time": "08:00:00",
+        "end_time": "17:00:00",
+        "crosses_midnight": false,
+        "late_tolerance_minutes": 10,
+        "break_minutes": 60,
+        "is_active": true,
+        "logical_code": "DEV-DAY",
+        "version_effective_from": "2020-01-01",
+        "is_off": false
+      }
+    ],
+    "public.work_calendars": [
+      {
+        "id": "a1000000-0000-4000-8000-000000000002",
+        "code": "DEV-CALENDAR",
+        "name": "DEV Work Calendar",
+        "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "effective_from": "2020-01-01",
+        "effective_until": null,
+        "is_active": true
+      }
+    ],
+    "public.weekly_shift_patterns": [
+      {
+        "id": "a1000000-0000-4000-8000-000000000003",
+        "code": "DEV-WEEK",
+        "name": "DEV Week Pattern",
+        "description": "Fictional local Monday-Friday pattern",
+        "is_active": true,
+        "created_by": null
+      }
+    ],
+    "public.weekly_shift_pattern_days": [
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 1,
+        "shift_id": "a1000000-0000-4000-8000-000000000001",
+        "is_off": false
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 2,
+        "shift_id": "a1000000-0000-4000-8000-000000000001",
+        "is_off": false
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 3,
+        "shift_id": "a1000000-0000-4000-8000-000000000001",
+        "is_off": false
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 4,
+        "shift_id": "a1000000-0000-4000-8000-000000000001",
+        "is_off": false
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 5,
+        "shift_id": "a1000000-0000-4000-8000-000000000001",
+        "is_off": false
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 6,
+        "shift_id": null,
+        "is_off": true
+      },
+      {
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "weekday": 7,
+        "shift_id": null,
+        "is_off": true
+      }
+    ],
+    "public.employee_pattern_assignments": [
+      {
+        "id": "a1000000-0000-4000-8000-000000000004",
+        "employee_id": "75d5a269-ff7a-4154-b18b-155831ba0007",
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "calendar_id": "a1000000-0000-4000-8000-000000000002",
+        "effective_from": "2020-01-01",
+        "effective_until": null,
+        "assigned_by": null
+      },
+      {
+        "id": "a1000000-0000-4000-8000-000000000005",
+        "employee_id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "pattern_id": "a1000000-0000-4000-8000-000000000003",
+        "calendar_id": "a1000000-0000-4000-8000-000000000002",
+        "effective_from": "2020-01-01",
+        "effective_until": null,
+        "assigned_by": null
+      }
+    ],
+    "public.request_types": [
+      {
+        "id": "a1000000-0000-4000-8000-000000000006",
+        "code": "LEAVE",
+        "name": "DEV Cuti / Izin",
+        "description": "Fictional local development request type",
+        "icon_code": "request",
+        "sla_hours": 48,
+        "requires_attachment": false,
+        "is_active": true
+      },
+      {
+        "id": "a1000000-0000-4000-8000-000000000007",
+        "code": "ATT_CORR",
+        "name": "DEV Koreksi Kehadiran",
+        "description": "Fictional local development request type",
+        "icon_code": "request",
+        "sla_hours": 48,
+        "requires_attachment": false,
+        "is_active": true
+      },
+      {
+        "id": "a1000000-0000-4000-8000-000000000008",
+        "code": "DEV_SERVICE",
+        "name": "DEV Layanan Umum",
+        "description": "Fictional local development request type",
+        "icon_code": "request",
+        "sla_hours": 48,
+        "requires_attachment": false,
+        "is_active": true
+      }
+    ]
+  },
+  "operations": {
+    "employees": [
+      {
+        "id": "75d5a269-ff7a-4154-b18b-155831ba0007",
+        "manager_id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "join_date": "2024-01-01"
+      },
+      {
+        "id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "manager_id": null,
+        "join_date": "2024-01-01"
       }
     ]
   }

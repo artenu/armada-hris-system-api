@@ -28,6 +28,10 @@ function databaseDouble() {
       if (sql.includes('FROM pg_class')) return { rows: Object.keys(tables).map(table_name => ({ table_name, rls: db.rls })) }
       if (sql.includes('AS runtime_safe')) return { rows: [{ runtime_safe: true }] }
       if (sql.includes('AS unsafe_employee_data')) return { rows: [{ unsafe_employee_data: tables['public.employees'].some(row => row.bank_account_no != null) }] }
+      if (sql.includes('join_date::text')) return { rows:tables['public.employees'].map(row=>({ id:row.id,manager_id:row.manager_id??null,join_date:row.join_date??null })) }
+      if (sql.startsWith('UPDATE public.employees SET manager_id=')) {
+        const row=tables['public.employees'].find(row=>row.id===values[0]); row.manager_id=values[1]; row.join_date=values[2]; return { rows:[],rowCount:1 }
+      }
       if (sql.includes('AS occupied')) {
         const quoted = sql.match(/FROM "([^"]+)"\."([^"]+)"/)
         const table = quoted ? quoted[1] + '.' + quoted[2] : sql.match(/FROM ([a-z_.]+)/)[1]
@@ -146,6 +150,15 @@ describe('fictional fixture and local passwords', () => {
 })
 
 describe('transactional seed safety', () => {
+  it('upgrades v2 operations atomically without changing passwords', async () => {
+    const db=databaseDouble(); await seedDevelopmentDatabase(options(db))
+    for(const table of Object.keys(columns).slice(-6)) db.tables[table]=[]
+    for(const row of db.tables['public.employees']) { row.manager_id=null; row.join_date=null }
+    const opts=options(db)
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status:'operations-upgraded' })
+    expect(opts.hashPassword).not.toHaveBeenCalled(); expect(opts.writeCredentials).not.toHaveBeenCalled()
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status:'already-seeded' })
+  })
   it('allows synthetic punches on rerun but stops for another employee attendance row', async () => {
     const db = databaseDouble()
     await seedDevelopmentDatabase(options(db))
@@ -184,7 +197,7 @@ describe('transactional seed safety', () => {
     expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
     const before = structuredClone(db.tables)
     const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
-    expect(insertCount).toBe(19)
+    expect(insertCount).toBe(34)
     for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
       expect(sql).toContain('$1')
       expect(sql).not.toContain(values[0])
@@ -203,7 +216,7 @@ describe('transactional seed safety', () => {
     opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
     await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
     expect(opts.writeCredentials).toHaveBeenCalledOnce()
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(19)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(34)
     expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)

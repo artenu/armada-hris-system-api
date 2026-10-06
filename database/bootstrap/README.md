@@ -68,7 +68,7 @@ foreach ($migration in $migrations) {
 
 Before every database-changing step, verify that `current_database()` is the
 intended **local** database and `current_user` is `postgres`. Stop on any
-unexpected value. Migrations must run in filename order (currently 001–006).
+unexpected value. Migrations must run in filename order (currently 001–007).
 The compatibility roles and runtime role script are idempotent, but the full
 schema baseline and migrations are for a **fresh** database only.
 
