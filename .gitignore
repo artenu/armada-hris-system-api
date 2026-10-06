@@ -20,6 +20,7 @@ auth_users_migration.csv
 *.pgdump
 *.sql
 !/database/baseline/*.sql
+!/database/bootstrap/*.sql
 !/database/migrations/*.sql
 *.sql.gz
 *.sql.zst
