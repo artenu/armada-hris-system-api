@@ -1,0 +1,264 @@
+import { randomBytes } from 'node:crypto'
+import { readFile, writeFile, unlink, mkdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import pg from 'pg'
+import bcrypt from 'bcrypt'
+import dotenv from 'dotenv'
+import { changeRequiredPasswordSchema, normalizeLoginIdentifier } from '../src/modules/auth/auth.schema.js'
+
+export const backendRoot = fileURLToPath(new URL('../', import.meta.url))
+export const fixturePath = join(backendRoot, 'database/seeds/dev-fixtures.json')
+export const credentialsPath = join(backendRoot, 'database/private/dev-seed-credentials.local.txt')
+export const PASSWORD_COST = 12
+export const columns = {
+  'public.companies': ['id', 'code', 'name', 'is_active'],
+  'public.departments': ['id', 'company_id', 'code', 'name', 'is_active'],
+  'public.divisions': ['id', 'department_id', 'code', 'name', 'is_active'],
+  'public.positions': ['id', 'division_id', 'grade_id', 'code', 'name', 'is_active'],
+  'public.work_locations': ['id', 'code', 'name', 'city', 'latitude', 'longitude', 'checkout_radius_m'],
+  'public.employment_types': ['id', 'code', 'name'],
+  'public.employees': ['id', 'employee_no', 'full_name', 'company_id', 'position_id', 'employment_type_id', 'work_location_id', 'status', 'employment_relationship', 'lifecycle_status', 'work_email'],
+  'public.employee_addresses': ['id', 'employee_id', 'address_type', 'street_address', 'province_code', 'city_code', 'district_code', 'village_code', 'postal_code', 'same_as_ktp'],
+  'auth.users': ['id', 'email', 'created_at', 'email_confirmed_at', 'deleted_at', 'banned_until', 'is_anonymous'],
+  'public.app_users': ['user_id', 'employee_id', 'email', 'full_name', 'status', 'must_change_password', 'mfa_required'],
+  'public.user_roles': ['id', 'user_id', 'role', 'function_code', 'company_id', 'valid_from', 'valid_until', 'granted_by']
+}
+const usernames = ['dev.employee', 'dev.hcga', 'dev.disabled']
+const environmentKeys = ['DEV_SEED_EMPLOYEE_PASSWORD', 'DEV_SEED_HCGA_PASSWORD', 'DEV_SEED_DISABLED_PASSWORD']
+const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2]
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const requiredRls = ['public.app_users', 'public.user_roles', 'public.employees', 'public.employee_addresses']
+
+export class SeedError extends Error {
+  constructor(code) { super(code); this.code = code }
+}
+function requireCondition(condition, code) {
+  if (!condition) throw new SeedError(code)
+}
+export function validateTarget(config) {
+  requireCondition(config.nodeEnv === 'development', 'DEV_ONLY')
+  requireCondition(config.host === 'localhost', 'LOCALHOST_ONLY')
+  requireCondition(Number(config.port) === 5432, 'LOCAL_PORT_ONLY')
+  requireCondition(config.database === 'armada_ass_dev', 'DEV_DATABASE_ONLY')
+  requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
+}
+export function validateFixture(fixture) {
+  requireCondition(fixture?.version === 1 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
+  requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['logins', 'tables', 'version']), 'INVALID_FIXTURE')
+  requireCondition(isDeepStrictEqual(Object.keys(fixture.tables).sort(), Object.keys(columns).sort()), 'INVALID_FIXTURE_TABLES')
+  for (const [index, [table, keys]] of Object.entries(columns).entries()) {
+    const rows = fixture.tables[table]
+    requireCondition(Array.isArray(rows) && rows.length === expectedCounts[index], 'INVALID_FIXTURE_COUNTS')
+    const ids = new Set()
+    for (const row of rows) {
+      requireCondition(isDeepStrictEqual(Object.keys(row).sort(), [...keys].sort()), 'INVALID_FIXTURE_COLUMNS')
+      const primaryId = row.id ?? row.user_id
+      requireCondition(uuid.test(primaryId) && !ids.has(primaryId), 'INVALID_FIXTURE_UUID')
+      ids.add(primaryId)
+      for (const [key, value] of Object.entries(row)) {
+        if ((key === 'id' || key.endsWith('_id')) && value !== null) requireCondition(uuid.test(value), 'INVALID_FIXTURE_UUID')
+        requireCondition(value === null || ['string', 'boolean', 'number'].includes(typeof value), 'INVALID_FIXTURE_VALUE')
+        if (key.endsWith('_at') || key === 'valid_from') requireCondition(value === null || Number.isFinite(Date.parse(value)), 'INVALID_FIXTURE_DATE')
+        if (key === 'code' || key === 'employee_no') requireCondition(value.startsWith('DEV-'), 'SYNTHETIC_CODES_REQUIRED')
+      }
+    }
+  }
+  requireCondition(fixture.logins.length === 3, 'INVALID_LOGINS')
+  const byId = (table, id) => fixture.tables[table].find(row => (row.id ?? row.user_id) === id)
+  const references = {
+    'public.departments': { company_id: 'public.companies' },
+    'public.divisions': { department_id: 'public.departments' },
+    'public.positions': { division_id: 'public.divisions' },
+    'public.employees': { company_id: 'public.companies', position_id: 'public.positions', work_location_id: 'public.work_locations', employment_type_id: 'public.employment_types' },
+    'public.employee_addresses': { employee_id: 'public.employees' },
+    'public.app_users': { user_id: 'auth.users' },
+    'public.user_roles': { user_id: 'public.app_users' }
+  }
+  for (const [table, mapping] of Object.entries(references)) {
+    for (const row of fixture.tables[table]) {
+      for (const [key, target] of Object.entries(mapping)) requireCondition(Boolean(byId(target, row[key])), 'BROKEN_FIXTURE_LINK')
+    }
+  }
+  for (const [index, login] of fixture.logins.entries()) {
+    requireCondition(isDeepStrictEqual(Object.keys(login).sort(), ['user_id', 'username']), 'INVALID_LOGINS')
+    requireCondition(login.username === usernames[index], 'INVALID_LOGINS')
+    const auth = byId('auth.users', login.user_id)
+    const account = byId('public.app_users', login.user_id)
+    requireCondition(auth && account && auth.email === normalizeLoginIdentifier(login.username) && account.email === auth.email, 'BROKEN_ACCOUNT_LINK')
+    requireCondition(account.status === (index === 2 ? 'disabled' : 'active') && !account.must_change_password && !account.mfa_required, 'INVALID_ACCOUNT_STATE')
+    requireCondition(!auth.is_anonymous && auth.deleted_at === null && auth.banned_until === null, 'INVALID_AUTH_STATE')
+    requireCondition(index === 2 ? account.employee_id === null : Boolean(byId('public.employees', account.employee_id)), 'BROKEN_EMPLOYEE_LINK')
+    const roles = fixture.tables['public.user_roles'].filter(row => row.user_id === login.user_id)
+    requireCondition(index === 2 ? roles.length === 0 : roles.length === 1, 'INVALID_ROLE')
+    if (index < 2) {
+      const role = roles[0]
+      requireCondition(role.role === (index === 0 ? 'employee' : 'function_admin') && role.function_code === (index === 0 ? null : 'HCGA'), 'INVALID_ROLE')
+      requireCondition(role.company_id === (index === 0 ? null : fixture.tables['public.companies'][0].id) && role.valid_until === null && role.granted_by === null && Date.parse(role.valid_from) <= Date.now(), 'INVALID_ROLE_SCOPE')
+    }
+  }
+  requireCondition(new Set(fixture.tables['public.app_users'].map(row => row.employee_id).filter(Boolean)).size === 2, 'BROKEN_EMPLOYEE_LINK')
+  for (const row of fixture.tables['public.employees']) {
+    requireCondition(row.status === 'active' && row.employment_relationship === 'pkwtt' && row.lifecycle_status === 'permanent' && row.full_name.startsWith('DEV ') && row.work_email.endsWith('@example.test'), 'INVALID_EMPLOYEE_STATE')
+  }
+  requireCondition(fixture.tables['public.positions'][0].grade_id === null, 'NO_GRADE_SEED')
+  for (const row of fixture.tables['public.employee_addresses']) {
+    requireCondition(row.address_type === 'domicile' && row.same_as_ktp === false && row.street_address.startsWith('DEV ') && ['province_code', 'city_code', 'district_code', 'village_code', 'postal_code'].every(key => row[key] === null), 'INVALID_ADDRESS')
+  }
+}
+export function generatePasswords(environment = {}) {
+  return Object.fromEntries(usernames.map((username, index) => {
+    const password = environment[environmentKeys[index]] ?? ('aA1!' + randomBytes(24).toString('base64url'))
+    requireCondition(changeRequiredPasswordSchema.safeParse({ new_password: password }).success, 'INVALID_LOCAL_PASSWORD')
+    return [username, password]
+  }))
+}
+const quoteIdentifier = value => '"' + value.replaceAll('"', '""') + '"'
+const quoteTable = table => table.split('.').map(quoteIdentifier).join('.')
+function canonical(value) {
+  if (value instanceof Date) return value.toISOString()
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]))
+  return value
+}
+function sameRows(actual, expected) {
+  const normalize = rows => rows.map(row => JSON.stringify(canonical(row))).sort()
+  return isDeepStrictEqual(normalize(actual), normalize(expected))
+}
+async function assertIdentity(client) {
+  const { rows } = await client.query('SELECT current_database() AS database, current_user AS username, host(inet_server_addr()) AS address')
+  const identity = rows[0]
+  requireCondition(identity?.database === 'armada_ass_dev' && identity.username === 'postgres' && ['127.0.0.1', '::1'].includes(identity.address), 'UNEXPECTED_SERVER_IDENTITY')
+}
+async function inspectState(client, fixture) {
+  const catalog = await client.query("SELECT n.nspname || '.' || c.relname AS table_name, c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','auth') AND c.relkind IN ('r','p') ORDER BY 1")
+  const present = new Map(catalog.rows.map(row => [row.table_name, row.rls]))
+  requireCondition([...Object.keys(columns), 'auth.refresh_sessions'].every(table => present.has(table)) && requiredRls.every(table => present.get(table) === true), 'BOOTSTRAP_REQUIRED')
+  const runtime = await client.query("SELECT (NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND r.rolinherit AND r.rolcanlogin AND pg_has_role('armada_app_dev','authenticated','MEMBER') AND has_schema_privilege('armada_app_dev','auth','USAGE') AND has_function_privilege('armada_app_dev','public.complete_required_password_change()','EXECUTE')) AS runtime_safe FROM pg_roles r WHERE r.rolname='armada_app_dev'")
+  requireCondition(runtime.rows[0]?.runtime_safe === true, 'UNSAFE_RUNTIME_ROLE')
+  const knownUsers = fixture.logins.map(login => login.user_id)
+  let empty = true
+  let matches = true
+  for (const { table_name: table } of catalog.rows) {
+    if (Object.hasOwn(columns, table)) {
+      const result = await client.query('SELECT ' + columns[table].map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
+      empty &&= result.rows.length === 0
+      matches &&= sameRows(result.rows, fixture.tables[table])
+    } else if (table === 'auth.refresh_sessions') {
+      const result = await client.query('SELECT EXISTS (SELECT 1 FROM auth.refresh_sessions WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied', [knownUsers])
+      requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
+    } else if (table === 'public.authorization_audit_log') {
+      const result = await client.query('SELECT EXISTS (SELECT 1 FROM public.authorization_audit_log WHERE target_user_id IS NULL OR NOT (target_user_id = ANY($1::uuid[])) OR (actor_user_id IS NOT NULL AND NOT (actor_user_id = ANY($1::uuid[])))) AS occupied', [knownUsers])
+      requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
+    } else {
+      const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ') AS occupied')
+      requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
+    }
+  }
+  const sensitive = await client.query('SELECT EXISTS (SELECT 1 FROM public.employees WHERE id_number IS NOT NULL OR npwp_number IS NOT NULL OR bpjs_health IS NOT NULL OR bpjs_employment IS NOT NULL OR bank_name IS NOT NULL OR bank_account_no IS NOT NULL OR bank_account_name IS NOT NULL OR ptkp_code IS NOT NULL) AS unsafe_employee_data')
+  requireCondition(!sensitive.rows[0].unsafe_employee_data, 'NON_SYNTHETIC_DATA')
+  requireCondition(empty || matches, 'EXISTING_DATA_OR_FIXTURE_DRIFT')
+  return empty ? 'empty' : 'seeded'
+}
+
+// Callers supply a credential writer which must create its file exclusively.
+// No production module imports, database resets, schema edits, or password updates.
+export async function seedDevelopmentDatabase({ client, config, fixture, passwords, writeCredentials, hashPassword = password => bcrypt.hash(password, PASSWORD_COST) }) {
+  validateTarget(config)
+  validateFixture(fixture)
+  await assertIdentity(client)
+  let committed = false
+  let commitAttempted = false
+  let removeCredentials
+  await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE')
+  try {
+    await client.query('SELECT pg_advisory_xact_lock($1)', [731904621])
+    await assertIdentity(client)
+    const state = await inspectState(client, fixture)
+    if (state === 'seeded') {
+      await client.query('COMMIT')
+      committed = true
+      return { status: 'already-seeded' }
+    }
+    requireCondition(typeof writeCredentials === 'function', 'CREDENTIAL_WRITER_REQUIRED')
+    for (const username of usernames) {
+      requireCondition(changeRequiredPasswordSchema.safeParse({ new_password: passwords?.[username] }).success, 'INVALID_LOCAL_PASSWORD')
+    }
+    const hashes = new Map()
+    for (const login of fixture.logins) hashes.set(login.user_id, await hashPassword(passwords[login.username]))
+    // Identity is checked again immediately before the single insertion batch.
+    await assertIdentity(client)
+    for (const [table, keys] of Object.entries(columns)) {
+      for (const row of fixture.tables[table]) {
+        const insertKeys = table === 'auth.users' ? [...keys, 'encrypted_password'] : keys
+        const values = keys.map(key => row[key])
+        if (table === 'auth.users') values.push(hashes.get(row.id))
+        await client.query('INSERT INTO ' + quoteTable(table) + ' (' + insertKeys.map(quoteIdentifier).join(',') + ') VALUES (' + insertKeys.map((_, index) => '$' + (index + 1)).join(',') + ')', values)
+      }
+    }
+    requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
+    removeCredentials = await writeCredentials(passwords, fixture.logins)
+    commitAttempted = true
+    await client.query('COMMIT')
+    committed = true
+    return { status: 'seeded' }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    // Keep credentials if COMMIT outcome is ambiguous; never lose a possible
+    // committed account's only generated password. A rerun verifies the DB.
+    if (!committed && !commitAttempted && removeCredentials) await removeCredentials()
+    throw error instanceof SeedError ? error : new SeedError(commitAttempted ? 'COMMIT_OUTCOME_REQUIRES_VERIFICATION' : 'SEED_ROLLED_BACK')
+  }
+}
+
+export function assertIgnoredCredentialPath(path = credentialsPath) {
+  requireCondition(path === credentialsPath, 'PRIVATE_CREDENTIAL_PATH_REQUIRED')
+  try {
+    execFileSync('git', ['check-ignore', '--quiet', '--', path], { cwd: backendRoot, stdio: 'ignore' })
+  } catch { throw new SeedError('CREDENTIAL_FILE_MUST_BE_GITIGNORED') }
+}
+export async function writeLocalCredentials(passwords, logins) {
+  assertIgnoredCredentialPath()
+  await mkdir(dirname(credentialsPath), { recursive: true })
+  const content = 'LOCAL DEV ONLY - localhost:5432/armada_ass_dev\n\n' + logins.map(login => login.username + '\n' + passwords[login.username]).join('\n\n') + '\n'
+  let created = false
+  try {
+    await writeFile(credentialsPath, content, { flag: 'wx', mode: 0o600 })
+    created = true
+    if (process.platform === 'win32') {
+      const identity = execFileSync('whoami', [], { encoding: 'utf8' }).trim()
+      execFileSync('icacls', [credentialsPath, '/inheritance:r', '/grant:r', identity + ':F'], { stdio: 'ignore' })
+    }
+  } catch {
+    if (created) await unlink(credentialsPath)
+    throw new SeedError('LOCAL_CREDENTIAL_FILE_FAILED')
+  }
+  return () => unlink(credentialsPath)
+}
+
+async function main() {
+  requireCondition(process.argv.length === 2, 'NO_COMMAND_LINE_CREDENTIALS')
+  dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
+  requireCondition(!process.env.DATABASE_URL, 'DATABASE_URL_NOT_SUPPORTED')
+  const config = { nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' }
+  validateTarget(config)
+  assertIgnoredCredentialPath()
+  const fixture = JSON.parse(await readFile(fixturePath, 'utf8'))
+  validateFixture(fixture)
+  const password = process.env.DEV_SEED_ADMIN_PASSWORD ?? (await readFile(join(backendRoot, 'database/private/admin-password.txt'), 'utf8')).trim()
+  const client = new pg.Client({ host: config.host, port: Number(config.port), database: config.database, user: config.user, password, connectionTimeoutMillis: 5000 })
+  try {
+    await client.connect()
+    const result = await seedDevelopmentDatabase({ client, config, fixture, passwords: generatePasswords(process.env), writeCredentials: writeLocalCredentials })
+    console.log('DEV seed: ' + result.status + '. Target: localhost:5432/armada_ass_dev.')
+    console.log('Usernames: ' + usernames.join(', ') + '. Local credential file: ' + credentialsPath)
+  } finally { await client.end() }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    console.error('DEV seed stopped: ' + (error instanceof SeedError ? error.code : 'LOCAL_SETUP_ERROR') + '. No secrets are logged.')
+    process.exitCode = 1
+  })
+}

@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "logins": [
+    {
+      "username": "dev.employee",
+      "user_id": "20120283-3647-40c2-a8f8-6dd795795130"
+    },
+    {
+      "username": "dev.hcga",
+      "user_id": "38c2ce64-8be3-434f-9235-14c9457bbff2"
+    },
+    {
+      "username": "dev.disabled",
+      "user_id": "cd4e5d8a-4961-483e-b193-19f5394d21e6"
+    }
+  ],
+  "tables": {
+    "public.companies": [
+      {
+        "id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+        "code": "DEV-COMPANY",
+        "name": "PT Armada Development Test",
+        "is_active": true
+      }
+    ],
+    "public.departments": [
+      {
+        "id": "e4130683-ad91-4d71-ae15-eff021e3f5c8",
+        "company_id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+        "code": "DEV-DEPT",
+        "name": "Testing Department",
+        "is_active": true
+      }
+    ],
+    "public.divisions": [
+      {
+        "id": "c1c35065-ad48-4627-b8c6-c6cada9955ee",
+        "department_id": "e4130683-ad91-4d71-ae15-eff021e3f5c8",
+        "code": "DEV-DIV",
+        "name": "Development Division",
+        "is_active": true
+      }
+    ],
+    "public.positions": [
+      {
+        "id": "c3f04c34-c94a-4e30-b51c-62fcf4b2eac9",
+        "division_id": "c1c35065-ad48-4627-b8c6-c6cada9955ee",
+        "grade_id": null,
+        "code": "DEV-POS",
+        "name": "Development Employee",
+        "is_active": true
+      }
+    ],
+    "public.work_locations": [
+      {
+        "id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "code": "DEV-LOCAL",
+        "name": "Local Development",
+        "city": null,
+        "latitude": null,
+        "longitude": null,
+        "checkout_radius_m": 150
+      }
+    ],
+    "public.employment_types": [
+      {
+        "id": "21851c4c-30f5-4d2d-b13c-8fd7886f3cc6",
+        "code": "DEV-TYPE",
+        "name": "Synthetic Development Employment"
+      }
+    ],
+    "public.employees": [
+      {
+        "id": "75d5a269-ff7a-4154-b18b-155831ba0007",
+        "employee_no": "DEV-EMP-001",
+        "full_name": "DEV Employee One",
+        "company_id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+        "position_id": "c3f04c34-c94a-4e30-b51c-62fcf4b2eac9",
+        "employment_type_id": "21851c4c-30f5-4d2d-b13c-8fd7886f3cc6",
+        "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "status": "active",
+        "employment_relationship": "pkwtt",
+        "lifecycle_status": "permanent",
+        "work_email": "dev.employee@example.test"
+      },
+      {
+        "id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "employee_no": "DEV-EMP-002",
+        "full_name": "DEV HCGA One",
+        "company_id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+        "position_id": "c3f04c34-c94a-4e30-b51c-62fcf4b2eac9",
+        "employment_type_id": "21851c4c-30f5-4d2d-b13c-8fd7886f3cc6",
+        "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "status": "active",
+        "employment_relationship": "pkwtt",
+        "lifecycle_status": "permanent",
+        "work_email": "dev.hcga@example.test"
+      }
+    ],
+    "public.employee_addresses": [
+      {
+        "id": "c0d656f7-ddeb-4dbf-a74d-c63524f571d2",
+        "employee_id": "75d5a269-ff7a-4154-b18b-155831ba0007",
+        "address_type": "domicile",
+        "street_address": "DEV Simulation Lane A",
+        "province_code": null,
+        "city_code": null,
+        "district_code": null,
+        "village_code": null,
+        "postal_code": null,
+        "same_as_ktp": false
+      },
+      {
+        "id": "7a754f46-8721-431b-82a7-9240807e2399",
+        "employee_id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "address_type": "domicile",
+        "street_address": "DEV Simulation Lane B",
+        "province_code": null,
+        "city_code": null,
+        "district_code": null,
+        "village_code": null,
+        "postal_code": null,
+        "same_as_ktp": false
+      }
+    ],
+    "auth.users": [
+      {
+        "id": "20120283-3647-40c2-a8f8-6dd795795130",
+        "email": "dev.employee@auth.ass.armada.internal",
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "email_confirmed_at": "2026-01-01T00:00:00.000Z",
+        "deleted_at": null,
+        "banned_until": null,
+        "is_anonymous": false
+      },
+      {
+        "id": "38c2ce64-8be3-434f-9235-14c9457bbff2",
+        "email": "dev.hcga@auth.ass.armada.internal",
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "email_confirmed_at": "2026-01-01T00:00:00.000Z",
+        "deleted_at": null,
+        "banned_until": null,
+        "is_anonymous": false
+      },
+      {
+        "id": "cd4e5d8a-4961-483e-b193-19f5394d21e6",
+        "email": "dev.disabled@auth.ass.armada.internal",
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "email_confirmed_at": "2026-01-01T00:00:00.000Z",
+        "deleted_at": null,
+        "banned_until": null,
+        "is_anonymous": false
+      }
+    ],
+    "public.app_users": [
+      {
+        "user_id": "20120283-3647-40c2-a8f8-6dd795795130",
+        "employee_id": "75d5a269-ff7a-4154-b18b-155831ba0007",
+        "email": "dev.employee@auth.ass.armada.internal",
+        "full_name": "DEV Employee One",
+        "status": "active",
+        "must_change_password": false,
+        "mfa_required": false
+      },
+      {
+        "user_id": "38c2ce64-8be3-434f-9235-14c9457bbff2",
+        "employee_id": "db857df6-a547-4bbc-86ca-e47519b7fd15",
+        "email": "dev.hcga@auth.ass.armada.internal",
+        "full_name": "DEV HCGA One",
+        "status": "active",
+        "must_change_password": false,
+        "mfa_required": false
+      },
+      {
+        "user_id": "cd4e5d8a-4961-483e-b193-19f5394d21e6",
+        "employee_id": null,
+        "email": "dev.disabled@auth.ass.armada.internal",
+        "full_name": "DEV Disabled One",
+        "status": "disabled",
+        "must_change_password": false,
+        "mfa_required": false
+      }
+    ],
+    "public.user_roles": [
+      {
+        "id": "1cf8841e-b124-4634-ad53-44dc90c7f81a",
+        "user_id": "20120283-3647-40c2-a8f8-6dd795795130",
+        "role": "employee",
+        "function_code": null,
+        "company_id": null,
+        "valid_from": "2026-01-01T00:00:00.000Z",
+        "valid_until": null,
+        "granted_by": null
+      },
+      {
+        "id": "ce6bb959-8539-4d40-ac0b-0e2fcaa7db66",
+        "user_id": "38c2ce64-8be3-434f-9235-14c9457bbff2",
+        "role": "function_admin",
+        "function_code": "HCGA",
+        "company_id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+        "valid_from": "2026-01-01T00:00:00.000Z",
+        "valid_until": null,
+        "granted_by": null
+      }
+    ]
+  }
+}

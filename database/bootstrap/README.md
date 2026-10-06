@@ -78,4 +78,7 @@ role, run `npm test`, then run the backend and request `GET /health` on port
 3001. The empty database cannot support a real login until separately
 approved **synthetic** development data is available.
 
-Schema bootstrap is reproducible, but no safe development seed exists.
+After the schema and migrations are ready, follow the
+[synthetic local DEV seed instructions](../seeds/README.md).
+They generate new local passwords per device; no copied credentials, auth
+hashes, employee records, production database, or Supabase access is needed.

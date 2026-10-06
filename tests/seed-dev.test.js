@@ -1,0 +1,216 @@
+import { readFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import bcrypt from 'bcrypt'
+import { describe, it, expect, vi } from 'vitest'
+import { changeRequiredPasswordSchema, normalizeLoginIdentifier } from '../src/modules/auth/auth.schema.js'
+import { columns, fixturePath, validateFixture, validateTarget, generatePasswords, seedDevelopmentDatabase, PASSWORD_COST } from '../scripts/seed-dev.mjs'
+
+const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'))
+const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database: 'armada_ass_dev', user: 'postgres' }
+
+// A stateful transaction double: rollback restores every inserted row, and
+// projections exclude generated hashes exactly as the runner's SQL does.
+function databaseDouble() {
+  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs'].map(table => [table, []]))
+  let before
+  const db = {
+    tables,
+    identity: { database: 'armada_ass_dev', username: 'postgres', address: '::1' },
+    rls: true,
+    query: vi.fn(async (sql, values = []) => {
+      if (sql.startsWith('BEGIN')) { before = structuredClone(tables); return { rows: [] } }
+      if (sql === 'ROLLBACK') {
+        for (const table of Object.keys(tables)) tables[table] = before[table]
+        return { rows: [] }
+      }
+      if (sql === 'COMMIT' || sql.includes('pg_advisory_xact_lock')) return { rows: [] }
+      if (sql.includes('current_database()')) return { rows: [db.identity] }
+      if (sql.includes('FROM pg_class')) return { rows: Object.keys(tables).map(table_name => ({ table_name, rls: db.rls })) }
+      if (sql.includes('AS runtime_safe')) return { rows: [{ runtime_safe: true }] }
+      if (sql.includes('AS unsafe_employee_data')) return { rows: [{ unsafe_employee_data: tables['public.employees'].some(row => row.bank_account_no != null) }] }
+      if (sql.includes('AS occupied')) {
+        const quoted = sql.match(/FROM "([^"]+)"\."([^"]+)"/)
+        const table = quoted ? quoted[1] + '.' + quoted[2] : sql.match(/FROM ([a-z_.]+)/)[1]
+        let occupied = tables[table].length > 0
+        if (table === 'auth.refresh_sessions') occupied = tables[table].some(row => !values[0].includes(row.user_id))
+        if (table === 'public.authorization_audit_log') occupied = tables[table].some(row => !values[0].includes(row.target_user_id) || (row.actor_user_id != null && !values[0].includes(row.actor_user_id)))
+        return { rows: [{ occupied }] }
+      }
+      const insertion = sql.match(/^INSERT INTO "([^"]+)"\."([^"]+)" \(([^)]+)\)/)
+      if (insertion) {
+        const table = insertion[1] + '.' + insertion[2]
+        const keys = [...insertion[3].matchAll(/"([^"]+)"/g)].map(match => match[1])
+        tables[table].push(Object.fromEntries(keys.map((key, index) => [key, values[index]])))
+        return { rows: [], rowCount: 1 }
+      }
+      const projection = sql.match(/^SELECT .* FROM "([^"]+)"\."([^"]+)"/)
+      if (projection) {
+        const table = projection[1] + '.' + projection[2]
+        return { rows: tables[table].map(row => Object.fromEntries(columns[table].map(key => [key, row[key]]))) }
+      }
+      throw new Error('Unexpected query in seed safety test')
+    })
+  }
+  return db
+}
+function options(db) {
+  return {
+    client: db, config, fixture, passwords: generatePasswords(),
+    hashPassword: vi.fn(async () => randomBytes(32).toString('hex')),
+    writeCredentials: vi.fn(async () => vi.fn())
+  }
+}
+
+describe('DEV seed target guards', () => {
+  it.each([
+    [{ database: 'production' }, 'DEV_DATABASE_ONLY'],
+    [{ database: 'postgres' }, 'DEV_DATABASE_ONLY'],
+    [{ host: 'example.test' }, 'LOCALHOST_ONLY'],
+    [{ host: 'localhost.example.test' }, 'LOCALHOST_ONLY'],
+    [{ host: '127.0.0.1' }, 'LOCALHOST_ONLY'],
+    [{ nodeEnv: 'production' }, 'DEV_ONLY'],
+    [{ port: 6543 }, 'LOCAL_PORT_ONLY'],
+    [{ user: 'armada_app_dev' }, 'LOCAL_ADMIN_REQUIRED']
+  ])('rejects an unsafe configuration before querying', async (override, code) => {
+    const db = databaseDouble()
+    await expect(seedDevelopmentDatabase({ ...options(db), config: { ...config, ...override } })).rejects.toMatchObject({ code })
+    expect(db.query).not.toHaveBeenCalled()
+  })
+  it('rejects an unexpected connected database/role/address before BEGIN', async () => {
+    for (const identity of [
+      { database: 'production', username: 'postgres', address: '::1' },
+      { database: 'armada_ass_dev', username: 'unexpected', address: '::1' },
+      { database: 'armada_ass_dev', username: 'postgres', address: '192.0.2.1' }
+    ]) {
+      const db = databaseDouble()
+      db.identity = identity
+      await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'UNEXPECTED_SERVER_IDENTITY' })
+      expect(db.query.mock.calls.some(([sql]) => sql.startsWith('BEGIN'))).toBe(false)
+    }
+  })
+})
+
+describe('fictional fixture and local passwords', () => {
+  it('has no credential/hash or financial data and uses the actual username normalization', () => {
+    expect(() => validateFixture(fixture)).not.toThrow()
+    for (const login of fixture.logins) {
+      const auth = fixture.tables['auth.users'].find(row => row.id === login.user_id)
+      expect(auth.email).toBe(normalizeLoginIdentifier(login.username))
+    }
+    const serialized = JSON.stringify(fixture)
+    expect(serialized).not.toMatch(/encrypted_password|password_hash|jwt|secret|token|payroll|salary|compensation|bank_|npwp|bpjs/i)
+    expect(serialized).not.toMatch(/\$2[aby]\$/)
+    expect(fixture.tables['public.positions'][0].grade_id).toBeNull()
+  })
+  it('links distinct employees and preserves exact Employee/HCGA/disabled semantics', () => {
+    const [employee, hcga, disabled] = fixture.logins
+    const account = id => fixture.tables['public.app_users'].find(row => row.user_id === id)
+    expect(account(employee.user_id).employee_id).not.toBe(account(hcga.user_id).employee_id)
+    for (const login of [employee, hcga]) {
+      expect(fixture.tables['public.employees'].some(row => row.id === account(login.user_id).employee_id)).toBe(true)
+    }
+    expect(fixture.tables['public.user_roles'].find(row => row.user_id === employee.user_id)).toMatchObject({ role: 'employee', function_code: null })
+    expect(fixture.tables['public.user_roles'].find(row => row.user_id === hcga.user_id)).toMatchObject({ role: 'function_admin', function_code: 'HCGA' })
+    expect(account(disabled.user_id)).toMatchObject({ status: 'disabled', employee_id: null })
+  })
+  it('refuses broken links, extra secret fields and invented role semantics', () => {
+    for (const mutate of [
+      copy => { copy.tables['public.app_users'][0].employee_id = null },
+      copy => { copy.tables['auth.users'][0].encrypted_password = randomBytes(32).toString('hex') },
+      copy => { copy.tables['public.user_roles'][1].role = 'hcga_admin' }
+    ]) {
+      const copy = structuredClone(fixture)
+      mutate(copy)
+      expect(() => validateFixture(copy)).toThrow()
+    }
+  })
+  it('generates strong independent passwords, accepts private environment input and hashes at cost 12', async () => {
+    const generated = generatePasswords()
+    expect(new Set(Object.values(generated)).size).toBe(3)
+    for (const password of Object.values(generated)) expect(changeRequiredPasswordSchema.safeParse({ new_password: password }).success).toBe(true)
+    expect(generatePasswords({ DEV_SEED_EMPLOYEE_PASSWORD: generated['dev.employee'] })['dev.employee']).toBe(generated['dev.employee'])
+    const db = databaseDouble()
+    const opts = options(db)
+    opts.passwords = generated
+    delete opts.hashPassword
+    await seedDevelopmentDatabase(opts)
+    expect(PASSWORD_COST).toBe(12)
+    for (const login of fixture.logins) {
+      const hash = db.tables['auth.users'].find(row => row.id === login.user_id).encrypted_password
+      expect(bcrypt.getRounds(hash)).toBe(12)
+      expect(await bcrypt.compare(generated[login.username], hash)).toBe(true)
+    }
+    expect(() => generatePasswords({ DEV_SEED_EMPLOYEE_PASSWORD: '' })).toThrow('INVALID_LOCAL_PASSWORD')
+  })
+})
+
+describe('transactional seed safety', () => {
+  it('inserts only the allowed synthetic tables using parameters, then performs a no-op on rerun', async () => {
+    const db = databaseDouble()
+    const first = options(db)
+    expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
+    const before = structuredClone(db.tables)
+    const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
+    expect(insertCount).toBe(18)
+    for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
+      expect(sql).toContain('$1')
+      expect(sql).not.toContain(values[0])
+      expect(sql).not.toMatch(/payroll|bank|tax|salary|compensation|grades/i)
+    }
+    const second = options(db)
+    expect(await seedDevelopmentDatabase(second)).toEqual({ status: 'already-seeded' })
+    expect(second.hashPassword).not.toHaveBeenCalled()
+    expect(second.writeCredentials).not.toHaveBeenCalled()
+    expect(db.tables).toEqual(before)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length).toBe(insertCount)
+  })
+  it('fully rolls back all account/reference inserts if saving the local credentials fails', async () => {
+    const db = databaseDouble()
+    const opts = options(db)
+    opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
+    await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
+    expect(opts.writeCredentials).toHaveBeenCalledOnce()
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(18)
+    expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
+    expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
+    expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)
+  })
+  it('rolls back a database failure halfway through dependency-ordered inserts', async () => {
+    const db = databaseDouble()
+    const original = db.query.getMockImplementation()
+    db.query.mockImplementation(async (sql, values) => {
+      if (sql.startsWith('INSERT INTO "public"."employees"')) throw new Error('Simulated constraint failure')
+      return original(sql, values)
+    })
+    const opts = options(db)
+    await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length).toBeGreaterThan(0)
+    expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
+    expect(opts.writeCredentials).not.toHaveBeenCalled()
+  })
+  it('stops for non-synthetic rows anywhere in the business schema', async () => {
+    const db = databaseDouble()
+    db.tables['public.payroll_runs'].push({ id: randomBytes(8).toString('hex') })
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
+    expect(db.query.mock.calls.some(([sql]) => sql.startsWith('INSERT'))).toBe(false)
+    expect(db.tables['public.payroll_runs']).toHaveLength(1)
+  })
+  it('refuses partial seed state, fixture drift and a modified employee financial field', async () => {
+    const partial = databaseDouble()
+    partial.tables['public.companies'] = structuredClone(fixture.tables['public.companies'])
+    await expect(seedDevelopmentDatabase(options(partial))).rejects.toMatchObject({ code: 'EXISTING_DATA_OR_FIXTURE_DRIFT' })
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.app_users'][0].status = 'disabled'
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'EXISTING_DATA_OR_FIXTURE_DRIFT' })
+    db.tables['public.app_users'][0].status = 'active'
+    db.tables['public.employees'][0].bank_account_no = randomBytes(8).toString('hex')
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
+  })
+  it('refuses disabled RLS without attempting to repair it', async () => {
+    const db = databaseDouble()
+    db.rls = false
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'BOOTSTRAP_REQUIRED' })
+    expect(db.query.mock.calls.some(([sql]) => /INSERT|ALTER|DISABLE/.test(sql))).toBe(false)
+  })
+})
