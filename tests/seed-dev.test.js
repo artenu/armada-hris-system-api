@@ -11,7 +11,7 @@ const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database
 // A stateful transaction double: rollback restores every inserted row, and
 // projections exclude generated hashes exactly as the runner's SQL does.
 function databaseDouble() {
-  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs'].map(table => [table, []]))
+  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs'].map(table => [table, []]))
   let before
   const db = {
     tables,
@@ -34,6 +34,7 @@ function databaseDouble() {
         let occupied = tables[table].length > 0
         if (table === 'auth.refresh_sessions') occupied = tables[table].some(row => !values[0].includes(row.user_id))
         if (table === 'public.authorization_audit_log') occupied = tables[table].some(row => !values[0].includes(row.target_user_id) || (row.actor_user_id != null && !values[0].includes(row.actor_user_id)))
+        if (table === 'public.attendance_daily' || table === 'public.attendance_raw_logs') occupied = tables[table].some(row => !values[0].includes(row.employee_id))
         return { rows: [{ occupied }] }
       }
       const insertion = sql.match(/^INSERT INTO "([^"]+)"\."([^"]+)" \(([^)]+)\)/)
@@ -145,13 +146,45 @@ describe('fictional fixture and local passwords', () => {
 })
 
 describe('transactional seed safety', () => {
+  it('allows synthetic punches on rerun but stops for another employee attendance row', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.attendance_daily'].push({ employee_id: fixture.tables['public.employees'][0].id })
+    db.tables['public.attendance_raw_logs'].push({ employee_id: fixture.tables['public.employees'][0].id })
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+    db.tables['public.attendance_raw_logs'].push({ employee_id: '00000000-0000-4000-8000-000000000099' })
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
+  })
+  it('upgrades the complete v1 fixture without rotating passwords or writing credentials', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.attendance_geofences'] = []
+    const opts = options(db)
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'attendance-upgraded' })
+    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(opts.writeCredentials).not.toHaveBeenCalled()
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+  })
+  it('rolls back a failed attendance upgrade without changing existing accounts', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.attendance_geofences'] = []
+    const before = structuredClone(db.tables)
+    const original = db.query.getMockImplementation()
+    db.query.mockImplementation(async (sql, values) => {
+      if (sql.startsWith('INSERT INTO "public"."attendance_geofences"')) throw new Error('Simulated insert failure')
+      return original(sql, values)
+    })
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
+    expect(db.tables).toEqual(before)
+  })
   it('inserts only the allowed synthetic tables using parameters, then performs a no-op on rerun', async () => {
     const db = databaseDouble()
     const first = options(db)
     expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
     const before = structuredClone(db.tables)
     const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
-    expect(insertCount).toBe(18)
+    expect(insertCount).toBe(19)
     for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
       expect(sql).toContain('$1')
       expect(sql).not.toContain(values[0])
@@ -170,7 +203,7 @@ describe('transactional seed safety', () => {
     opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
     await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
     expect(opts.writeCredentials).toHaveBeenCalledOnce()
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(18)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(19)
     expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)

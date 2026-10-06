@@ -8,6 +8,7 @@ import { healthRoutes } from './modules/health/health.routes.js'
 import { authRoutes } from './modules/auth/auth.routes.js'
 import { profileRoutes } from './modules/profile/profile.routes.js'
 import { employeeRoutes } from './modules/employees/employees.routes.js'
+import { attendanceRoutes } from './modules/attendance/attendance.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
 
@@ -40,6 +41,7 @@ export function buildApp() {
   app.register(authRoutes)
   app.register(profileRoutes)
   app.register(employeeRoutes)
+  app.register(attendanceRoutes)
 
   app.addHook('onClose', async () => {
     await pool.end()

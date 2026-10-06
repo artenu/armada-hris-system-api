@@ -24,13 +24,14 @@ export const columns = {
   'public.employee_addresses': ['id', 'employee_id', 'address_type', 'street_address', 'province_code', 'city_code', 'district_code', 'village_code', 'postal_code', 'same_as_ktp'],
   'auth.users': ['id', 'email', 'created_at', 'email_confirmed_at', 'deleted_at', 'banned_until', 'is_anonymous'],
   'public.app_users': ['user_id', 'employee_id', 'email', 'full_name', 'status', 'must_change_password', 'mfa_required'],
-  'public.user_roles': ['id', 'user_id', 'role', 'function_code', 'company_id', 'valid_from', 'valid_until', 'granted_by']
+  'public.user_roles': ['id', 'user_id', 'role', 'function_code', 'company_id', 'valid_from', 'valid_until', 'granted_by'],
+  'public.attendance_geofences': ['id', 'code', 'name', 'work_location_id', 'latitude', 'longitude', 'radius_m', 'is_active']
 }
 const usernames = ['dev.employee', 'dev.hcga', 'dev.disabled']
 const environmentKeys = ['DEV_SEED_EMPLOYEE_PASSWORD', 'DEV_SEED_HCGA_PASSWORD', 'DEV_SEED_DISABLED_PASSWORD']
-const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2]
+const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2, 1]
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const requiredRls = ['public.app_users', 'public.user_roles', 'public.employees', 'public.employee_addresses']
+const requiredRls = ['public.app_users', 'public.user_roles', 'public.employees', 'public.employee_addresses', 'public.attendance_geofences', 'public.attendance_daily', 'public.attendance_raw_logs']
 
 export class SeedError extends Error {
   constructor(code) { super(code); this.code = code }
@@ -46,7 +47,7 @@ export function validateTarget(config) {
   requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
 }
 export function validateFixture(fixture) {
-  requireCondition(fixture?.version === 1 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
+  requireCondition(fixture?.version === 2 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
   requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['logins', 'tables', 'version']), 'INVALID_FIXTURE')
   requireCondition(isDeepStrictEqual(Object.keys(fixture.tables).sort(), Object.keys(columns).sort()), 'INVALID_FIXTURE_TABLES')
   for (const [index, [table, keys]] of Object.entries(columns).entries()) {
@@ -75,7 +76,8 @@ export function validateFixture(fixture) {
     'public.employees': { company_id: 'public.companies', position_id: 'public.positions', work_location_id: 'public.work_locations', employment_type_id: 'public.employment_types' },
     'public.employee_addresses': { employee_id: 'public.employees' },
     'public.app_users': { user_id: 'auth.users' },
-    'public.user_roles': { user_id: 'public.app_users' }
+    'public.user_roles': { user_id: 'public.app_users' },
+    'public.attendance_geofences': { work_location_id: 'public.work_locations' }
   }
   for (const [table, mapping] of Object.entries(references)) {
     for (const row of fixture.tables[table]) {
@@ -104,6 +106,8 @@ export function validateFixture(fixture) {
     requireCondition(row.status === 'active' && row.employment_relationship === 'pkwtt' && row.lifecycle_status === 'permanent' && row.full_name.startsWith('DEV ') && row.work_email.endsWith('@example.test'), 'INVALID_EMPLOYEE_STATE')
   }
   requireCondition(fixture.tables['public.positions'][0].grade_id === null, 'NO_GRADE_SEED')
+  const geofence = fixture.tables['public.attendance_geofences'][0]
+  requireCondition(geofence.name.startsWith('DEV ') && geofence.latitude === '0.0000000' && geofence.longitude === '0.0000000' && geofence.radius_m === 100 && geofence.is_active === true, 'FICTIONAL_GEOFENCE_REQUIRED')
   for (const row of fixture.tables['public.employee_addresses']) {
     requireCondition(row.address_type === 'domicile' && row.same_as_ktp === false && row.street_address.startsWith('DEV ') && ['province_code', 'city_code', 'district_code', 'village_code', 'postal_code'].every(key => row[key] === null), 'INVALID_ADDRESS')
   }
@@ -139,18 +143,26 @@ async function inspectState(client, fixture) {
   const runtime = await client.query("SELECT (NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND r.rolinherit AND r.rolcanlogin AND pg_has_role('armada_app_dev','authenticated','MEMBER') AND has_schema_privilege('armada_app_dev','auth','USAGE') AND has_function_privilege('armada_app_dev','public.complete_required_password_change()','EXECUTE')) AS runtime_safe FROM pg_roles r WHERE r.rolname='armada_app_dev'")
   requireCondition(runtime.rows[0]?.runtime_safe === true, 'UNSAFE_RUNTIME_ROLE')
   const knownUsers = fixture.logins.map(login => login.user_id)
+  const knownEmployees = fixture.tables['public.employees'].map(row => row.id)
   let empty = true
   let matches = true
+  let baseMatches = true
+  let geofenceEmpty = false
   for (const { table_name: table } of catalog.rows) {
     if (Object.hasOwn(columns, table)) {
       const result = await client.query('SELECT ' + columns[table].map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
       empty &&= result.rows.length === 0
       matches &&= sameRows(result.rows, fixture.tables[table])
+      if (table === 'public.attendance_geofences') geofenceEmpty = result.rows.length === 0
+      else baseMatches &&= sameRows(result.rows, fixture.tables[table])
     } else if (table === 'auth.refresh_sessions') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM auth.refresh_sessions WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied', [knownUsers])
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
     } else if (table === 'public.authorization_audit_log') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM public.authorization_audit_log WHERE target_user_id IS NULL OR NOT (target_user_id = ANY($1::uuid[])) OR (actor_user_id IS NOT NULL AND NOT (actor_user_id = ANY($1::uuid[])))) AS occupied', [knownUsers])
+      requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
+    } else if (table === 'public.attendance_daily' || table === 'public.attendance_raw_logs') {
+      const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ' WHERE employee_id IS NULL OR NOT (employee_id = ANY($1::uuid[]))) AS occupied', [knownEmployees])
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
     } else {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ') AS occupied')
@@ -159,8 +171,8 @@ async function inspectState(client, fixture) {
   }
   const sensitive = await client.query('SELECT EXISTS (SELECT 1 FROM public.employees WHERE id_number IS NOT NULL OR npwp_number IS NOT NULL OR bpjs_health IS NOT NULL OR bpjs_employment IS NOT NULL OR bank_name IS NOT NULL OR bank_account_no IS NOT NULL OR bank_account_name IS NOT NULL OR ptkp_code IS NOT NULL) AS unsafe_employee_data')
   requireCondition(!sensitive.rows[0].unsafe_employee_data, 'NON_SYNTHETIC_DATA')
-  requireCondition(empty || matches, 'EXISTING_DATA_OR_FIXTURE_DRIFT')
-  return empty ? 'empty' : 'seeded'
+  requireCondition(empty || matches || (baseMatches && geofenceEmpty), 'EXISTING_DATA_OR_FIXTURE_DRIFT')
+  return empty ? 'empty' : matches ? 'seeded' : 'attendance-upgrade'
 }
 
 // Callers supply a credential writer which must create its file exclusively.
@@ -181,6 +193,19 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
       await client.query('COMMIT')
       committed = true
       return { status: 'already-seeded' }
+    }
+    if (state === 'attendance-upgrade') {
+      await assertIdentity(client)
+      const table = 'public.attendance_geofences'
+      const keys = columns[table]
+      for (const row of fixture.tables[table]) {
+        await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') + ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
+      }
+      requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
+      commitAttempted = true
+      await client.query('COMMIT')
+      committed = true
+      return { status: 'attendance-upgraded' }
     }
     requireCondition(typeof writeCredentials === 'function', 'CREDENTIAL_WRITER_REQUIRED')
     for (const username of usernames) {

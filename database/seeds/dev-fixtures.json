@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "logins": [
     {
       "username": "dev.employee",
@@ -15,6 +15,11 @@
     }
   ],
   "tables": {
+    "public.attendance_geofences": [
+      { "id": "e87ab9c8-d9e0-47aa-bb76-3b6cc11f4080", "code": "DEV-GEOFENCE",
+        "name": "DEV Fictional Attendance Point", "work_location_id": "68194749-33f1-4f41-a066-e6bc748693e9",
+        "latitude": "0.0000000", "longitude": "0.0000000", "radius_m": 100, "is_active": true }
+    ],
     "public.companies": [
       {
         "id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
