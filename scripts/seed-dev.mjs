@@ -31,12 +31,53 @@ export const columns = {
   'public.weekly_shift_patterns': ['id','code','name','description','is_active','created_by'],
   'public.weekly_shift_pattern_days': ['pattern_id','weekday','shift_id','is_off'],
   'public.employee_pattern_assignments': ['id','employee_id','pattern_id','calendar_id','effective_from','effective_until','assigned_by'],
-  'public.request_types': ['id','code','name','description','icon_code','sla_hours','requires_attachment','is_active']
+  'public.request_types': ['id','code','name','description','icon_code','sla_hours','requires_attachment','is_active'],
+  'public.training_categories': ['id','code','name','description','sort_order','is_active']
 }
-const operationsTables = Object.keys(columns).slice(-6)
+const operationsTables = ['public.shifts','public.work_calendars','public.weekly_shift_patterns','public.weekly_shift_pattern_days','public.employee_pattern_assignments','public.request_types']
 const usernames = ['dev.employee', 'dev.hcga', 'dev.disabled']
 const environmentKeys = ['DEV_SEED_EMPLOYEE_PASSWORD', 'DEV_SEED_HCGA_PASSWORD', 'DEV_SEED_DISABLED_PASSWORD']
-const expectedCounts = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2, 1, 1, 1, 1, 7, 2, 3]
+const expectedCounts = [2, 1, 1, 1, 1, 1, 2, 2, 3, 3, 2, 1, 1, 1, 1, 7, 2, 3, 1]
+// Fixture v4 (Phase 2) rows: a DEV training category and a fictional company with
+// the code the unchanged recruit_hcga_candidate_as_employee() requires ('ALI').
+const phase2RowIds = fixture => new Set([...fixture.tables['public.companies'].filter(row => row.code === 'ALI'), ...fixture.tables['public.training_categories']].map(row => row.id))
+// Phase 2 workflow rows created through the API must stay synthetic: DEV-named
+// records, or rows owned by fixture employees. Counter tables hold only sequences.
+const devCandidates = "SELECT id FROM public.hcga_recruitment_candidates WHERE candidate_name LIKE 'DEV %'"
+const ownTrips = 'SELECT id FROM public.dinas_trips WHERE employee_id = ANY($1::uuid[])'
+const devSessions = "SELECT id FROM public.training_sessions WHERE topic LIKE 'DEV %'"
+export const phase2Ownership = {
+  'public.hcga_recruitment_requisitions': "x.position_title LIKE 'DEV %'",
+  'public.hcga_recruitment_candidates': "x.candidate_name LIKE 'DEV %'",
+  'public.hcga_recruitment_candidate_profiles': 'x.candidate_id IN (' + devCandidates + ') AND x.id_number IS NULL AND x.npwp_number IS NULL AND x.bank_account_no IS NULL',
+  'public.hcga_recruitment_document_checklist': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_recruitment_interviews': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_recruitment_interview_scores': 'x.interview_id IN (SELECT id FROM public.hcga_recruitment_interviews WHERE candidate_id IN (' + devCandidates + '))',
+  'public.hcga_recruitment_interview_letters': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_recruitment_offering_letters': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_recruitment_status_history': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_recruitment_test_assignments': 'x.candidate_id IN (' + devCandidates + ')',
+  'public.hcga_letter_number_counters': 'true',
+  'public.hcga_work_instructions': "x.instruction_text LIKE 'DEV %'",
+  'public.hcga_work_instruction_status_history': "x.instruction_id IN (SELECT id FROM public.hcga_work_instructions WHERE instruction_text LIKE 'DEV %')",
+  'public.handover_notes': 'x.sender_employee_id = ANY($1::uuid[])',
+  'public.handover_note_items': 'x.note_id IN (SELECT id FROM public.handover_notes WHERE sender_employee_id = ANY($1::uuid[]))',
+  'public.handover_note_sequence': 'true',
+  'public.employee_inventory_assets': "x.item_name LIKE 'DEV %'",
+  'public.employee_inventory_handovers': "x.employee_id = ANY($1::uuid[]) AND x.asset_id IN (SELECT id FROM public.employee_inventory_assets WHERE item_name LIKE 'DEV %')",
+  'public.employee_inventory_receipts': 'x.employee_id = ANY($1::uuid[])',
+  'public.employee_inventory_return_receipts': 'x.employee_id = ANY($1::uuid[])',
+  'public.employee_inventory_asset_sequences': 'true',
+  'public.employee_inventory_receipt_sequence': 'true',
+  'public.training_sessions': "x.topic LIKE 'DEV %'",
+  'public.training_participants': 'x.employee_id = ANY($1::uuid[]) AND x.session_id IN (' + devSessions + ')',
+  'public.training_materials': 'x.session_id IN (' + devSessions + ')',
+  'public.dinas_trips': 'x.employee_id = ANY($1::uuid[])',
+  'public.dinas_cash_advances': 'x.trip_id IN (' + ownTrips + ')',
+  'public.dinas_reimbursements': 'x.trip_id IN (' + ownTrips + ')',
+  'public.dinas_meetings': 'x.trip_id IN (' + ownTrips + ')',
+  'public.dinas_reports': 'x.trip_id IN (' + ownTrips + ')'
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const requiredRls = ['public.app_users', 'public.user_roles', 'public.employees', 'public.employee_addresses', 'public.attendance_geofences', 'public.attendance_daily', 'public.attendance_raw_logs']
 
@@ -54,7 +95,7 @@ export function validateTarget(config) {
   requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
 }
 export function validateFixture(fixture) {
-  requireCondition(fixture?.version === 3 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
+  requireCondition(fixture?.version === 4 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
   requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['logins', 'operations', 'tables', 'version']), 'INVALID_FIXTURE')
   requireCondition(isDeepStrictEqual(Object.keys(fixture.tables).sort(), Object.keys(columns).sort()), 'INVALID_FIXTURE_TABLES')
   for (const [index, [table, keys]] of Object.entries(columns).entries()) {
@@ -72,7 +113,8 @@ export function validateFixture(fixture) {
           (table==='public.work_calendars' && key==='weekdays' && isDeepStrictEqual(value,[1,2,3,4,5])), 'INVALID_FIXTURE_VALUE')
         if (key.endsWith('_at') || key === 'valid_from') requireCondition(value === null || Number.isFinite(Date.parse(value)), 'INVALID_FIXTURE_DATE')
         if (key === 'code' || key === 'employee_no') requireCondition(value.startsWith('DEV-') ||
-          (table==='public.request_types' && ['LEAVE','ATT_CORR','DEV_SERVICE'].includes(value)), 'SYNTHETIC_CODES_REQUIRED')
+          (table==='public.request_types' && ['LEAVE','ATT_CORR','DEV_SERVICE'].includes(value)) ||
+          (table==='public.companies' && value==='ALI' && row.name.startsWith('DEV ')), 'SYNTHETIC_CODES_REQUIRED')
       }
     }
   }
@@ -118,6 +160,8 @@ export function validateFixture(fixture) {
     requireCondition(row.status === 'active' && row.employment_relationship === 'pkwtt' && row.lifecycle_status === 'permanent' && row.full_name.startsWith('DEV ') && row.work_email.endsWith('@example.test'), 'INVALID_EMPLOYEE_STATE')
   }
   requireCondition(fixture.tables['public.positions'][0].grade_id === null, 'NO_GRADE_SEED')
+  requireCondition(fixture.tables['public.companies'][0].code.startsWith('DEV-') && fixture.tables['public.companies'].filter(row => row.code === 'ALI' && row.is_active && row.name.startsWith('DEV ')).length === 1, 'INVALID_PHASE2_FIXTURE')
+  requireCondition(fixture.tables['public.training_categories'].every(row => row.name.startsWith('DEV ') && row.is_active), 'INVALID_PHASE2_FIXTURE')
   const geofence = fixture.tables['public.attendance_geofences'][0]
   requireCondition(geofence.name.startsWith('DEV ') && geofence.latitude === '0.0000000' && geofence.longitude === '0.0000000' && geofence.radius_m === 100 && geofence.is_active === true, 'FICTIONAL_GEOFENCE_REQUIRED')
   const employeeIds = fixture.tables['public.employees'].map(row=>row.id)
@@ -160,6 +204,9 @@ async function inspectState(client, fixture) {
   requireCondition(runtime.rows[0]?.runtime_safe === true, 'UNSAFE_RUNTIME_ROLE')
   const knownUsers = fixture.logins.map(login => login.user_id)
   const knownEmployees = fixture.tables['public.employees'].map(row => row.id)
+  const phase2Ids = phase2RowIds(fixture)
+  let phase2Present = true
+  let phase2Absent = true
   let empty = true
   let matches = true
   let baseMatches = true
@@ -170,11 +217,18 @@ async function inspectState(client, fixture) {
   for (const { table_name: table } of catalog.rows) {
     if (Object.hasOwn(columns, table)) {
       const result = await client.query('SELECT ' + columns[table].map(key=>['effective_from','effective_until','version_effective_from'].includes(key)?quoteIdentifier(key)+'::text AS '+quoteIdentifier(key):quoteIdentifier(key)).join(',') + ' FROM ' + quoteTable(table))
-      empty &&= result.rows.length === 0
-      matches &&= sameRows(result.rows, fixture.tables[table])
-      if (table === 'public.attendance_geofences') { geofenceEmpty = result.rows.length === 0; geofenceMatches=sameRows(result.rows,fixture.tables[table]) }
-      else if (operationsTables.includes(table)) { operationsEmpty &&= result.rows.length===0; operationsMatch &&= sameRows(result.rows,fixture.tables[table]) }
-      else baseMatches &&= sameRows(result.rows, fixture.tables[table])
+      // Employees recruited through the DEV recruitment flow are verified below.
+      const rows = table === 'public.employees' ? result.rows.filter(row => knownEmployees.includes(row.id)) : result.rows
+      const isPhase2 = row => phase2Ids.has(row.id)
+      const actual = rows.filter(row => !isPhase2(row))
+      const expected = fixture.tables[table].filter(row => !isPhase2(row))
+      phase2Present &&= sameRows(rows.filter(isPhase2), fixture.tables[table].filter(isPhase2))
+      phase2Absent &&= !rows.some(isPhase2)
+      empty &&= rows.length === 0
+      matches &&= sameRows(actual, expected)
+      if (table === 'public.attendance_geofences') { geofenceEmpty = actual.length === 0; geofenceMatches=sameRows(actual,expected) }
+      else if (operationsTables.includes(table)) { operationsEmpty &&= actual.length===0; operationsMatch &&= sameRows(actual,expected) }
+      else baseMatches &&= sameRows(actual, expected)
     } else if (table === 'auth.refresh_sessions') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM auth.refresh_sessions WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied', [knownUsers])
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
@@ -195,6 +249,9 @@ async function inspectState(client, fixture) {
       const field=table==='public.attendance_corrections'?'service_request_id':'request_id'
       const result=await client.query('SELECT EXISTS (SELECT 1 FROM '+quoteTable(table)+' x LEFT JOIN public.service_requests r ON r.id=x.'+field+' WHERE r.id IS NULL OR NOT (r.requester_id = ANY($1::uuid[]))) AS occupied',[knownEmployees])
       requireCondition(!result.rows[0].occupied,'NON_SYNTHETIC_DATA')
+    } else if (Object.hasOwn(phase2Ownership, table)) {
+      const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ' x WHERE NOT (' + phase2Ownership[table] + ')) AS occupied', phase2Ownership[table].includes('$1') ? [knownEmployees] : [])
+      requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
     } else {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM ' + quoteTable(table) + ') AS occupied')
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
@@ -202,14 +259,18 @@ async function inspectState(client, fixture) {
   }
   const sensitive = await client.query('SELECT EXISTS (SELECT 1 FROM public.employees WHERE id_number IS NOT NULL OR npwp_number IS NOT NULL OR bpjs_health IS NOT NULL OR bpjs_employment IS NOT NULL OR bank_name IS NOT NULL OR bank_account_no IS NOT NULL OR bank_account_name IS NOT NULL OR ptkp_code IS NOT NULL) AS unsafe_employee_data')
   requireCondition(!sensitive.rows[0].unsafe_employee_data, 'NON_SYNTHETIC_DATA')
-  const opsRows=await client.query('SELECT id,manager_id,join_date::text AS join_date FROM public.employees ORDER BY id')
-  const opsMatch=sameRows(opsRows.rows,fixture.operations.employees)
-  const legacyOps=sameRows(opsRows.rows,fixture.operations.employees.map(row=>({ id:row.id,manager_id:null,join_date:null })))
+  const recruited = await client.query("SELECT EXISTS (SELECT 1 FROM public.employees e WHERE NOT (e.id = ANY($1::uuid[])) AND NOT (e.employee_no LIKE 'DEV-%' AND e.full_name LIKE 'DEV %' AND e.source_ref = 'Rekrutmen ASS' AND e.recruitment_candidate_id IN (" + devCandidates + "))) AS recruited_outside_fixture", [knownEmployees])
+  requireCondition(!recruited.rows[0].recruited_outside_fixture, 'NON_SYNTHETIC_DATA')
+  const opsRows=(await client.query('SELECT id,manager_id,join_date::text AS join_date FROM public.employees ORDER BY id')).rows.filter(row => knownEmployees.includes(row.id))
+  const opsMatch=sameRows(opsRows,fixture.operations.employees)
+  const legacyOps=sameRows(opsRows,fixture.operations.employees.map(row=>({ id:row.id,manager_id:null,join_date:null })))
   const allMatch=matches && opsMatch
   const upgrade=baseMatches && geofenceMatches && operationsEmpty && legacyOps
   const attendanceUpgrade=baseMatches && geofenceEmpty && opsMatch && operationsMatch
-  requireCondition(empty || allMatch || upgrade || attendanceUpgrade, 'EXISTING_DATA_OR_FIXTURE_DRIFT')
-  return empty ? 'empty' : allMatch ? 'seeded' : upgrade ? 'operations-upgrade' : 'attendance-upgrade'
+  requireCondition(empty || (allMatch && (phase2Present || phase2Absent)) || ((upgrade || attendanceUpgrade) && phase2Absent), 'EXISTING_DATA_OR_FIXTURE_DRIFT')
+  if (empty) return 'empty'
+  if (allMatch) return phase2Present ? 'seeded' : 'phase2-upgrade'
+  return upgrade ? 'operations-upgrade' : 'attendance-upgrade'
 }
 
 // Callers supply a credential writer which must create its file exclusively.
@@ -231,19 +292,23 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
       committed = true
       return { status: 'already-seeded' }
     }
-    if (state === 'attendance-upgrade' || state==='operations-upgrade') {
+    if (state === 'attendance-upgrade' || state==='operations-upgrade' || state==='phase2-upgrade') {
       await assertIdentity(client)
-      const targets=state==='attendance-upgrade'?['public.attendance_geofences']:operationsTables
-      for (const table of targets) {
+      const phase2Ids = phase2RowIds(fixture)
+      async function insertRows(table, rows) {
         const keys=columns[table]
-        for (const row of fixture.tables[table]) await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') + ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
+        for (const row of rows) await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') + ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
       }
+      const targets=state==='attendance-upgrade'?['public.attendance_geofences']:state==='operations-upgrade'?operationsTables:[]
+      for (const table of targets) await insertRows(table, fixture.tables[table])
       if (state==='operations-upgrade') for (const row of fixture.operations.employees) await client.query('UPDATE public.employees SET manager_id=$2,join_date=$3::date WHERE id=$1',[row.id,row.manager_id,row.join_date])
+      // Every upgrade path ends with the v4 Phase 2 reference rows.
+      for (const table of Object.keys(columns)) await insertRows(table, fixture.tables[table].filter(row => phase2Ids.has(row.id)))
       requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
       commitAttempted = true
       await client.query('COMMIT')
       committed = true
-      return { status: state==='attendance-upgrade'?'attendance-upgraded':'operations-upgraded' }
+      return { status: state==='attendance-upgrade'?'attendance-upgraded':state==='operations-upgrade'?'operations-upgraded':'phase2-upgraded' }
     }
     requireCondition(typeof writeCredentials === 'function', 'CREDENTIAL_WRITER_REQUIRED')
     for (const username of usernames) {

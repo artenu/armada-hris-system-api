@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "logins": [
     {
       "username": "dev.employee",
@@ -32,6 +32,12 @@
         "id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
         "code": "DEV-COMPANY",
         "name": "PT Armada Development Test",
+        "is_active": true
+      },
+      {
+        "id": "a3e1c5d2-6b7f-4c8e-9d01-2f3a4b5c6d7e",
+        "code": "ALI",
+        "name": "DEV Recruitment Entity (legacy code ALI)",
         "is_active": true
       }
     ],
@@ -352,6 +358,16 @@
         "icon_code": "request",
         "sla_hours": 48,
         "requires_attachment": false,
+        "is_active": true
+      }
+    ],
+    "public.training_categories": [
+      {
+        "id": "b84f2e61-0c3d-4a5b-8e7f-1d2c3b4a5f60",
+        "code": "DEV-TRAINING",
+        "name": "DEV Training Category",
+        "description": "Fictional development training category",
+        "sort_order": 1,
         "is_active": true
       }
     ]

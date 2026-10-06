@@ -38,7 +38,12 @@ const envSchema = z.object({
   JWT_ACCESS_TTL: z.string().regex(/^[1-9]\d*[smhd]$/).default('15m'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
   REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token'),
-  FRONTEND_ORIGIN: z.string().url().optional()
+  FRONTEND_ORIGIN: z.string().url().optional(),
+  // Phase 2 file workflows; Phase 5 adds the production (NAS) provider.
+  STORAGE_DRIVER: z.enum(['local']).default('local'),
+  STORAGE_LOCAL_ROOT: z.string().min(1).optional(),
+  STORAGE_SIGNING_SECRET: z.string().min(32).optional(),
+  PUBLIC_API_ORIGIN: z.string().url().optional()
 }).refine((value) => value.NODE_ENV !== 'production' || Boolean(value.FRONTEND_ORIGIN), {
   path: ['FRONTEND_ORIGIN'], message: 'Required in production'
 })

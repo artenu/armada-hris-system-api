@@ -11,7 +11,7 @@ const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database
 // A stateful transaction double: rollback restores every inserted row, and
 // projections exclude generated hashes exactly as the runner's SQL does.
 function databaseDouble() {
-  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs'].map(table => [table, []]))
+  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs', 'public.dinas_trips'].map(table => [table, []]))
   let before
   const db = {
     tables,
@@ -28,6 +28,7 @@ function databaseDouble() {
       if (sql.includes('FROM pg_class')) return { rows: Object.keys(tables).map(table_name => ({ table_name, rls: db.rls })) }
       if (sql.includes('AS runtime_safe')) return { rows: [{ runtime_safe: true }] }
       if (sql.includes('AS unsafe_employee_data')) return { rows: [{ unsafe_employee_data: tables['public.employees'].some(row => row.bank_account_no != null) }] }
+      if (sql.includes('AS recruited_outside_fixture')) return { rows: [{ recruited_outside_fixture: tables['public.employees'].some(row => !values[0].includes(row.id) && !(row.source_ref === 'Rekrutmen ASS' && row.employee_no.startsWith('DEV-'))) }] }
       if (sql.includes('join_date::text')) return { rows:tables['public.employees'].map(row=>({ id:row.id,manager_id:row.manager_id??null,join_date:row.join_date??null })) }
       if (sql.startsWith('UPDATE public.employees SET manager_id=')) {
         const row=tables['public.employees'].find(row=>row.id===values[0]); row.manager_id=values[1]; row.join_date=values[2]; return { rows:[],rowCount:1 }
@@ -38,6 +39,7 @@ function databaseDouble() {
         let occupied = tables[table].length > 0
         if (table === 'auth.refresh_sessions') occupied = tables[table].some(row => !values[0].includes(row.user_id))
         if (table === 'public.authorization_audit_log') occupied = tables[table].some(row => !values[0].includes(row.target_user_id) || (row.actor_user_id != null && !values[0].includes(row.actor_user_id)))
+        if (table === 'public.dinas_trips') occupied = tables[table].some(row => !values[0].includes(row.employee_id))
         if (table === 'public.attendance_daily' || table === 'public.attendance_raw_logs') occupied = tables[table].some(row => !values[0].includes(row.employee_id))
         return { rows: [{ occupied }] }
       }
@@ -57,6 +59,12 @@ function databaseDouble() {
     })
   }
   return db
+}
+const operationsTables = ['public.shifts', 'public.work_calendars', 'public.weekly_shift_patterns', 'public.weekly_shift_pattern_days', 'public.employee_pattern_assignments', 'public.request_types']
+// v3 database state: the v4 Phase 2 reference rows are absent.
+function removePhase2(db) {
+  db.tables['public.companies'] = db.tables['public.companies'].filter(row => row.code !== 'ALI')
+  db.tables['public.training_categories'] = []
 }
 function options(db) {
   return {
@@ -152,7 +160,8 @@ describe('fictional fixture and local passwords', () => {
 describe('transactional seed safety', () => {
   it('upgrades v2 operations atomically without changing passwords', async () => {
     const db=databaseDouble(); await seedDevelopmentDatabase(options(db))
-    for(const table of Object.keys(columns).slice(-6)) db.tables[table]=[]
+    for(const table of operationsTables) db.tables[table]=[]
+    removePhase2(db)
     for(const row of db.tables['public.employees']) { row.manager_id=null; row.join_date=null }
     const opts=options(db)
     expect(await seedDevelopmentDatabase(opts)).toEqual({ status:'operations-upgraded' })
@@ -172,6 +181,7 @@ describe('transactional seed safety', () => {
     const db = databaseDouble()
     await seedDevelopmentDatabase(options(db))
     db.tables['public.attendance_geofences'] = []
+    removePhase2(db)
     const opts = options(db)
     expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'attendance-upgraded' })
     expect(opts.hashPassword).not.toHaveBeenCalled()
@@ -182,6 +192,7 @@ describe('transactional seed safety', () => {
     const db = databaseDouble()
     await seedDevelopmentDatabase(options(db))
     db.tables['public.attendance_geofences'] = []
+    removePhase2(db)
     const before = structuredClone(db.tables)
     const original = db.query.getMockImplementation()
     db.query.mockImplementation(async (sql, values) => {
@@ -197,7 +208,7 @@ describe('transactional seed safety', () => {
     expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
     const before = structuredClone(db.tables)
     const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
-    expect(insertCount).toBe(34)
+    expect(insertCount).toBe(36)
     for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
       expect(sql).toContain('$1')
       expect(sql).not.toContain(values[0])
@@ -216,7 +227,7 @@ describe('transactional seed safety', () => {
     opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
     await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
     expect(opts.writeCredentials).toHaveBeenCalledOnce()
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(34)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(36)
     expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)
@@ -258,5 +269,43 @@ describe('transactional seed safety', () => {
     db.rls = false
     await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'BOOTSTRAP_REQUIRED' })
     expect(db.query.mock.calls.some(([sql]) => /INSERT|ALTER|DISABLE/.test(sql))).toBe(false)
+  })
+})
+
+describe('Phase 2 fixture v4', () => {
+  it('upgrades a v3 database with the Phase 2 reference rows only, without password changes', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    removePhase2(db)
+    const opts = options(db)
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'phase2-upgraded' })
+    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(opts.writeCredentials).not.toHaveBeenCalled()
+    const inserted = opts.client.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).map(([sql]) => sql.match(/INTO "[a-z]+"\."([a-z_]+)"/)[1])
+    expect(inserted.slice(-2)).toEqual(['companies', 'training_categories'])
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+  })
+  it('keeps the legacy recruit company code fictional and the category synthetic', () => {
+    const company = fixture.tables['public.companies'].find(row => row.code === 'ALI')
+    expect(company.name).toMatch(/^DEV /)
+    expect(fixture.tables['public.companies'][0].code).toBe('DEV-COMPANY')
+    const copy = structuredClone(fixture)
+    copy.tables['public.training_categories'][0].name = 'Real Category'
+    expect(() => validateFixture(copy)).toThrow('INVALID_PHASE2_FIXTURE')
+    const second = structuredClone(fixture)
+    second.tables['public.companies'][1].name = 'PT Armada Logistik Indonesia'
+    expect(() => validateFixture(second)).toThrow()
+  })
+  it('accepts DEV recruited employees and fixture-owned trips but stops on other rows', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.employees'].push({ ...db.tables['public.employees'][0], id: '00000000-0000-4000-8000-0000000000aa', employee_no: 'DEV-REC-001', source_ref: 'Rekrutmen ASS' })
+    db.tables['public.dinas_trips'].push({ employee_id: fixture.tables['public.employees'][0].id })
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+    db.tables['public.dinas_trips'].push({ employee_id: '00000000-0000-4000-8000-000000000099' })
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
+    db.tables['public.dinas_trips'].pop()
+    db.tables['public.employees'].push({ ...db.tables['public.employees'][0], id: '00000000-0000-4000-8000-0000000000ab', employee_no: 'EMP-001' })
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
   })
 })

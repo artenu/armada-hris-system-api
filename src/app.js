@@ -10,6 +10,12 @@ import { profileRoutes } from './modules/profile/profile.routes.js'
 import { employeeRoutes } from './modules/employees/employees.routes.js'
 import { attendanceRoutes } from './modules/attendance/attendance.routes.js'
 import { operationsRoutes } from './modules/operations/operations.routes.js'
+import { recruitmentRoutes } from './modules/recruitment/recruitment.routes.js'
+import { hcgaRoutes } from './modules/hcga/hcga.routes.js'
+import { inventoryRoutes } from './modules/inventory/inventory.routes.js'
+import { trainingRoutes } from './modules/training/training.routes.js'
+import { travelRoutes } from './modules/travel/travel.routes.js'
+import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
 
@@ -44,6 +50,12 @@ export function buildApp() {
   app.register(employeeRoutes)
   app.register(attendanceRoutes)
   app.register(operationsRoutes)
+  app.register(recruitmentRoutes)
+  app.register(hcgaRoutes)
+  app.register(inventoryRoutes)
+  app.register(trainingRoutes)
+  app.register(travelRoutes)
+  app.register(storageRoutes)
 
   app.addHook('onClose', async () => {
     await pool.end()
