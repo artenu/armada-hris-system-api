@@ -11,7 +11,7 @@ const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database
 // A stateful transaction double: rollback restores every inserted row, and
 // projections exclude generated hashes exactly as the runner's SQL does.
 function databaseDouble() {
-  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs', 'public.dinas_trips'].map(table => [table, []]))
+  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs', 'public.dinas_trips', 'public.kpi_periods', 'public.assessment_policies', 'public.assessment_questions'].map(table => [table, []]))
   let before
   const db = {
     tables,
@@ -28,6 +28,10 @@ function databaseDouble() {
       if (sql.includes('FROM pg_class')) return { rows: Object.keys(tables).map(table_name => ({ table_name, rls: db.rls })) }
       if (sql.includes('AS runtime_safe')) return { rows: [{ runtime_safe: true }] }
       if (sql.includes('AS unsafe_employee_data')) return { rows: [{ unsafe_employee_data: tables['public.employees'].some(row => row.bank_account_no != null) }] }
+      if (sql.includes('AS config_id')) {
+        const table = sql.match(/FROM "([^"]+)"."([^"]+)"/).slice(1).join('.')
+        return { rows: tables[table].filter(row => values[0].includes(row.id)).map(row => ({ config_id: row.id })) }
+      }
       if (sql.includes('AS recruited_outside_fixture')) return { rows: [{ recruited_outside_fixture: tables['public.employees'].some(row => !values[0].includes(row.id) && !(row.source_ref === 'Rekrutmen ASS' && row.employee_no.startsWith('DEV-'))) }] }
       if (sql.includes('join_date::text')) return { rows:tables['public.employees'].map(row=>({ id:row.id,manager_id:row.manager_id??null,join_date:row.join_date??null })) }
       if (sql.startsWith('UPDATE public.employees SET manager_id=')) {
@@ -40,6 +44,9 @@ function databaseDouble() {
         if (table === 'auth.refresh_sessions') occupied = tables[table].some(row => !values[0].includes(row.user_id))
         if (table === 'public.authorization_audit_log') occupied = tables[table].some(row => !values[0].includes(row.target_user_id) || (row.actor_user_id != null && !values[0].includes(row.actor_user_id)))
         if (table === 'public.dinas_trips') occupied = tables[table].some(row => !values[0].includes(row.employee_id))
+        if (table === 'public.kpi_periods') occupied = tables[table].some(row => !row.code.startsWith('DEV-'))
+        if (table === 'public.assessment_policies') occupied = tables[table].some(row => !(row.code === 'PEOPLE-REVIEW' && row.name.startsWith('DEV ')))
+        if (table === 'public.assessment_questions') occupied = tables[table].some(row => !row.question_text.startsWith('DEV '))
         if (table === 'public.attendance_daily' || table === 'public.attendance_raw_logs') occupied = tables[table].some(row => !values[0].includes(row.employee_id))
         return { rows: [{ occupied }] }
       }
@@ -61,16 +68,27 @@ function databaseDouble() {
   return db
 }
 const operationsTables = ['public.shifts', 'public.work_calendars', 'public.weekly_shift_patterns', 'public.weekly_shift_pattern_days', 'public.employee_pattern_assignments', 'public.request_types']
-// v3 database state: the v4 Phase 2 reference rows are absent.
+// v4 database state: the v5 Director login/account/employee/role are absent.
+const director = fixture.logins[3]
+const directorEmployee = fixture.tables['public.app_users'].find(row => row.user_id === director.user_id).employee_id
+function removeDirector(db) {
+  db.tables['auth.users'] = db.tables['auth.users'].filter(row => row.id !== director.user_id)
+  db.tables['public.app_users'] = db.tables['public.app_users'].filter(row => row.user_id !== director.user_id)
+  db.tables['public.user_roles'] = db.tables['public.user_roles'].filter(row => row.user_id !== director.user_id)
+  db.tables['public.employees'] = db.tables['public.employees'].filter(row => row.id !== directorEmployee)
+}
+// v3 database state: the v4 Phase 2 reference rows (and v5 Director) are absent.
 function removePhase2(db) {
   db.tables['public.companies'] = db.tables['public.companies'].filter(row => row.code !== 'ALI')
   db.tables['public.training_categories'] = []
+  removeDirector(db)
 }
 function options(db) {
   return {
     client: db, config, fixture, passwords: generatePasswords(),
     hashPassword: vi.fn(async () => randomBytes(32).toString('hex')),
-    writeCredentials: vi.fn(async () => vi.fn())
+    writeCredentials: vi.fn(async () => vi.fn()),
+    appendCredentials: vi.fn(async () => vi.fn())
   }
 }
 
@@ -139,7 +157,7 @@ describe('fictional fixture and local passwords', () => {
   })
   it('generates strong independent passwords, accepts private environment input and hashes at cost 12', async () => {
     const generated = generatePasswords()
-    expect(new Set(Object.values(generated)).size).toBe(3)
+    expect(new Set(Object.values(generated)).size).toBe(4)
     for (const password of Object.values(generated)) expect(changeRequiredPasswordSchema.safeParse({ new_password: password }).success).toBe(true)
     expect(generatePasswords({ DEV_SEED_EMPLOYEE_PASSWORD: generated['dev.employee'] })['dev.employee']).toBe(generated['dev.employee'])
     const db = databaseDouble()
@@ -165,7 +183,7 @@ describe('transactional seed safety', () => {
     for(const row of db.tables['public.employees']) { row.manager_id=null; row.join_date=null }
     const opts=options(db)
     expect(await seedDevelopmentDatabase(opts)).toEqual({ status:'operations-upgraded' })
-    expect(opts.hashPassword).not.toHaveBeenCalled(); expect(opts.writeCredentials).not.toHaveBeenCalled()
+    expect(opts.hashPassword).toHaveBeenCalledTimes(1); expect(opts.writeCredentials).not.toHaveBeenCalled()
     expect(await seedDevelopmentDatabase(options(db))).toEqual({ status:'already-seeded' })
   })
   it('allows synthetic punches on rerun but stops for another employee attendance row', async () => {
@@ -184,7 +202,7 @@ describe('transactional seed safety', () => {
     removePhase2(db)
     const opts = options(db)
     expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'attendance-upgraded' })
-    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(opts.hashPassword).toHaveBeenCalledTimes(1)
     expect(opts.writeCredentials).not.toHaveBeenCalled()
     expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
   })
@@ -208,7 +226,7 @@ describe('transactional seed safety', () => {
     expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
     const before = structuredClone(db.tables)
     const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
-    expect(insertCount).toBe(36)
+    expect(insertCount).toBe(45)
     for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
       expect(sql).toContain('$1')
       expect(sql).not.toContain(values[0])
@@ -227,7 +245,7 @@ describe('transactional seed safety', () => {
     opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
     await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
     expect(opts.writeCredentials).toHaveBeenCalledOnce()
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(36)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(45)
     expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)
@@ -279,10 +297,11 @@ describe('Phase 2 fixture v4', () => {
     removePhase2(db)
     const opts = options(db)
     expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'phase2-upgraded' })
-    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(opts.hashPassword).toHaveBeenCalledTimes(1)
     expect(opts.writeCredentials).not.toHaveBeenCalled()
     const inserted = opts.client.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).map(([sql]) => sql.match(/INTO "[a-z]+"\."([a-z_]+)"/)[1])
-    expect(inserted.slice(-2)).toEqual(['companies', 'training_categories'])
+    expect(inserted.slice(-6)).toEqual(['companies', 'training_categories', 'employees', 'users', 'app_users', 'user_roles'])
+    expect(opts.appendCredentials).toHaveBeenCalledOnce()
     expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
   })
   it('keeps the legacy recruit company code fictional and the category synthetic', () => {
@@ -307,5 +326,56 @@ describe('Phase 2 fixture v4', () => {
     db.tables['public.dinas_trips'].pop()
     db.tables['public.employees'].push({ ...db.tables['public.employees'][0], id: '00000000-0000-4000-8000-0000000000ab', employee_no: 'EMP-001' })
     await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_DATA' })
+  })
+})
+
+describe('Phase 3 fixture v5 Director', () => {
+  it('upgrades a v4 database with the Director only, appending one generated password', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    removeDirector(db)
+    const before = structuredClone(db.tables['auth.users'])
+    const opts = options(db)
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'director-upgraded' })
+    expect(opts.hashPassword).toHaveBeenCalledTimes(1)
+    expect(opts.writeCredentials).not.toHaveBeenCalled()
+    expect(opts.appendCredentials).toHaveBeenCalledWith(opts.passwords, [director])
+    expect(db.tables['auth.users'].filter(row => row.id !== director.user_id)).toEqual(before)
+    expect(db.tables['public.user_roles'].find(row => row.user_id === director.user_id)).toMatchObject({ role: 'function_admin', function_code: 'DIRECTOR' })
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+  })
+  it('rolls back the Director upgrade when the credential append fails', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    removeDirector(db)
+    const before = structuredClone(db.tables)
+    const opts = options(db)
+    opts.appendCredentials.mockRejectedValue(new Error('Simulated file failure'))
+    await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
+    expect(db.tables).toEqual(before)
+  })
+  it('refuses a Director fixture with invented role semantics', () => {
+    const copy = structuredClone(fixture)
+    copy.tables['public.user_roles'].find(row => row.user_id === director.user_id).function_code = 'HCGA'
+    expect(() => validateFixture(copy)).toThrow('INVALID_ROLE')
+  })
+})
+
+describe('Phase 3 configuration rows', () => {
+  it('inserts missing KPI period, assessment policy and questions once, never updating existing rows', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    expect(db.tables['public.kpi_periods']).toHaveLength(1)
+    db.tables['public.kpi_periods'][0].status = 'measurement'
+    db.tables['public.assessment_questions'] = []
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'config-upgraded' })
+    expect(db.tables['public.assessment_questions']).toHaveLength(3)
+    expect(db.tables['public.kpi_periods'][0].status).toBe('measurement')
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+  })
+  it('requires synthetic configuration values', () => {
+    const copy = structuredClone(fixture)
+    copy.config['public.assessment_questions'][0].question_text = 'Real question'
+    expect(() => validateFixture(copy)).toThrow('INVALID_FIXTURE_CONFIG')
   })
 })

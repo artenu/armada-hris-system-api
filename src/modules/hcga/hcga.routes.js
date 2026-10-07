@@ -7,7 +7,7 @@ import * as s from './hcga.schema.js'
 // only HCGA deletes permanently. SQL repeats every ownership check.
 export const hcgaRouteTable = [
   // UI convenience only (menu visibility); every route re-checks access server-side.
-  { method: 'GET', url: '/api/me/capabilities', access: 'member', handler: ({ viewer }) => ({ hcga: viewer.hcga, director: viewer.director, employee_linked: Boolean(viewer.employee_id) }) },
+  { method: 'GET', url: '/api/me/capabilities', access: 'member', handler: ({ viewer }) => ({ hcga: viewer.hcga, director: viewer.director, employee_linked: Boolean(viewer.employee_id), fleet_view: viewer.fleet_view, fleet_editor: viewer.fleet_editor }) },
   { method: 'GET', url: '/api/hcga/work-instructions', access: 'view', handler: service.workWorkspace },
   { method: 'GET', url: '/api/hcga/employee-options', access: 'view', handler: service.employeeOptions },
   { method: 'POST', url: '/api/hcga/work-instructions', access: 'hcga', body: s.workInstructionSchema, handler: service.createWorkInstruction },

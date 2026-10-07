@@ -15,6 +15,10 @@ import { hcgaRoutes } from './modules/hcga/hcga.routes.js'
 import { inventoryRoutes } from './modules/inventory/inventory.routes.js'
 import { trainingRoutes } from './modules/training/training.routes.js'
 import { travelRoutes } from './modules/travel/travel.routes.js'
+import { fleetRoutes } from './modules/fleet/fleet.routes.js'
+import { officeVehicleRoutes } from './modules/office-vehicle/officeVehicle.routes.js'
+import { kpiRoutes } from './modules/kpi/kpi.routes.js'
+import { assessmentRoutes } from './modules/assessment/assessment.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -55,6 +59,10 @@ export function buildApp() {
   app.register(inventoryRoutes)
   app.register(trainingRoutes)
   app.register(travelRoutes)
+  app.register(fleetRoutes)
+  app.register(officeVehicleRoutes)
+  app.register(kpiRoutes)
+  app.register(assessmentRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {

@@ -16,14 +16,18 @@ const ACCESS = {
   member: viewer => Boolean(viewer.employee_id) || viewer.hcga,
   hcga: viewer => viewer.hcga,
   view: viewer => viewer.hcga || viewer.director,
-  director: viewer => viewer.director || viewer.super_admin
+  director: viewer => viewer.director || viewer.super_admin,
+  // Legacy fleet_is_editor() (HCGA or FULL fleet grant) / fleet_can_view() (+ director).
+  fleetEdit: viewer => viewer.fleet_editor,
+  fleetView: viewer => viewer.fleet_view
 }
 
 export async function readViewer(client) {
   const { rows } = await client.query('SELECT public.p2_viewer() AS result')
   const value = rows[0].result
   return { employee_id: value.employee_id ?? null, hcga: value.hcga === true,
-    director: value.director === true, super_admin: value.super_admin === true }
+    director: value.director === true, super_admin: value.super_admin === true,
+    fleet_editor: value.fleet_editor === true, fleet_view: value.fleet_view === true }
 }
 
 export const defaultDeps = { authorize: getMe, withUserContext, withTransaction, readViewer }

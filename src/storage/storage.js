@@ -8,7 +8,7 @@ import { env } from '../config/env.js'
 // Storage boundary for Phase 2 file workflows. Business metadata stays in
 // PostgreSQL; binaries live behind a provider. DEV uses the local filesystem;
 // the production provider (NAS) is configured in Phase 5.
-export const BUCKETS = new Set(['training-materials', 'dinas-files'])
+export const BUCKETS = new Set(['training-materials', 'dinas-files', 'fleet-asset-docs', 'office-vehicle-photos'])
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 
 export class StorageError extends Error {
@@ -73,10 +73,10 @@ function signingKey() {
 }
 
 // Short-lived capability link, equivalent to the legacy storage signed URLs.
-export function signObjectLink({ bucket, path, fileName, contentType, ttlSeconds }, now = Date.now(), key = signingKey()) {
+export function signObjectLink({ bucket, path, fileName, contentType, ttlSeconds, download = false }, now = Date.now(), key = signingKey()) {
   assertObjectPath(bucket, path)
   const payload = Buffer.from(JSON.stringify({ b: bucket, p: path, n: String(fileName ?? '').slice(0, 200),
-    t: String(contentType ?? '').slice(0, 100), e: Math.floor(now / 1000) + ttlSeconds })).toString('base64url')
+    t: String(contentType ?? '').slice(0, 100), e: Math.floor(now / 1000) + ttlSeconds, ...(download ? { d: 1 } : {}) })).toString('base64url')
   return payload + '.' + createHmac('sha256', key).update(payload).digest('base64url')
 }
 
@@ -90,6 +90,6 @@ export function verifyObjectLink(token, now = Date.now(), key = signingKey()) {
     const value = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'))
     if (typeof value.e !== 'number' || value.e * 1000 < now) return null
     assertObjectPath(value.b, value.p)
-    return { bucket: value.b, path: value.p, fileName: value.n, contentType: value.t }
+    return { bucket: value.b, path: value.p, fileName: value.n, contentType: value.t, ...(value.d === 1 ? { download: true } : {}) }
   } catch { return null }
 }

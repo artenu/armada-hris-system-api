@@ -18,7 +18,7 @@ export function storageRoutes(app, { storage = defaultStorage } = {}) {
       return reply
         .header('Content-Type', type)
         .header('Content-Length', file.size)
-        .header('Content-Disposition', (type === 'application/octet-stream' ? 'attachment' : 'inline') +
+        .header('Content-Disposition', (type === 'application/octet-stream' || link.download ? 'attachment' : 'inline') +
           "; filename=\"" + name.replace(/[^A-Za-z0-9._-]/g, '_') + "\"; filename*=UTF-8''" + encodeURIComponent(name))
         .header('X-Content-Type-Options', 'nosniff')
         .header('Cache-Control', 'private, no-store')

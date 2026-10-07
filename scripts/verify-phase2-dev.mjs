@@ -304,6 +304,31 @@ async function main() {
   const workspaceTrips = (await ok('GET', '/api/travel/workspace', hcga)).trips
   check('reviewer workspace lists the employee trips', [trip.id, local.id, rejected.id].every(tripId => workspaceTrips.some(entry => entry.id === tripId)))
 
+  // ---------------- Director (fixture v5) ----------------
+  stage = 'Director approvals'
+  const director = await login('dev.director')
+  const directorCaps = await ok('GET', '/api/me/capabilities', director)
+  check('Director capability comes from the real DIRECTOR role', directorCaps.director === true && directorCaps.hcga === false)
+  const directorTrip = await ok('POST', '/api/me/travel/trips', employee, { trip_type: 'LUAR_KOTA', destination_city: 'DEV City', purpose: `DEV E2E director trip ${stamp}`, start_date: plusDays(5), end_date: plusDays(6),
+    transport_mode: 'Pesawat', estimated_total_cost: null, entertain_planned: false, estimated_entertain_amount: null, notes: null })
+  await ok('POST', `/api/travel/trips/${directorTrip.id}/approve`, director, { note: 'DEV director approval' })
+  const directorDecided = (await ok('GET', '/api/me/travel', employee)).trips.find(entry => entry.id === directorTrip.id)
+  check('Director approves a trip without takeover and issues the surat tugas', directorDecided.status === 'approved' && directorDecided.is_takeover === false && directorDecided.takeover_reason === null && Boolean(directorDecided.surat_tugas_number))
+  const localDirector = await ok('POST', '/api/me/travel/trips', employee, { trip_type: 'LOKAL', trip_date: today, out_time: '10:00', destination_local: 'DEV Client HQ', needs_surat_tugas: false, entertain_planned: true, estimated_entertain_amount: 2000000, purpose: 'DEV Client HQ' })
+  await ok('POST', `/api/travel/trips/${localDirector.id}/approve`, director, {})
+  const bigEntertain = await ok('POST', `/api/me/travel/trips/${localDirector.id}/reimbursements`, employee, { category: 'ENTERTAIN_KLIEN', cost_items: [{ label: 'DEV client dinner', amount: 1800000 }] })
+  await expectStatus(422, 'POST', `/api/travel/reimbursements/${bigEntertain.id}/pay`, hcga)
+  await expectStatus(403, 'POST', `/api/travel/reimbursements/${bigEntertain.id}/pay`, director)
+  await ok('POST', `/api/travel/reimbursements/${bigEntertain.id}/director-approve`, director)
+  await expectStatus(404, 'POST', `/api/travel/reimbursements/${bigEntertain.id}/director-approve`, director)
+  await ok('POST', `/api/travel/reimbursements/${bigEntertain.id}/pay`, hcga)
+  const paid = (await ok('GET', '/api/me/travel', employee)).trips.find(entry => entry.id === localDirector.id).reimbursements[0]
+  check('entertainment > Rp 1.000.000: Director approval, then HCGA payment (unchanged rules)', paid.director_approved === true && paid.status === 'paid')
+  for (const path of ['/api/recruitment/workspace', '/api/hcga/work-instructions', '/api/training/workspace', '/api/travel/workspace', '/api/hcga/handover-notes']) await ok('GET', path, director)
+  await expectStatus(403, 'POST', '/api/recruitment/candidates', director, { candidate_name: 'DEV X', position_level: 'staf', position_type: 'baru' })
+  await expectStatus(403, 'GET', '/api/inventory/workspace', director)
+  check('Director has read-only Phase 2 workspaces and no HCGA mutations', true)
+
   // ---------------- Regression and database privileges ----------------
   stage = 'Phase 0/1 regression'
   await ok('GET', '/health'); await ok('GET', '/api/me/profile', employee); await ok('GET', '/api/employees', hcga)

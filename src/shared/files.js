@@ -28,7 +28,7 @@ export function uploadRoute(app, { url, access, params, headers, maxBytes, handl
       const cleanup = []
       try {
         return await runAuthorized(request.authUserId, access, (client, viewer) =>
-          handler({ client, viewer, params: p.data, file: { name: h.data['x-file-name'], type: h.data['x-file-type'] || null, buffer: request.body }, cleanup }), deps)
+          handler({ client, viewer, request, params: p.data, file: { name: h.data['x-file-name'], type: h.data['x-file-type'] || null, buffer: request.body }, cleanup }), deps)
       } catch (error) {
         for (const undo of cleanup) await undo().catch(() => {})
         const safe = domainError(error, unavailable)
@@ -37,4 +37,11 @@ export function uploadRoute(app, { url, access, params, headers, maxBytes, handl
       }
     })
   })
+}
+
+// Inline-safe types inferred from the stored object name (legacy signed URLs
+// served the original object type); anything else is downloaded.
+export function contentTypeFor(name) {
+  const extension = /\.([a-z0-9]+)$/i.exec(name ?? '')?.[1]?.toLowerCase()
+  return { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }[extension] ?? null
 }
