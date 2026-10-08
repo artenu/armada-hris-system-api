@@ -6,6 +6,16 @@ import { LoginError } from '../auth/auth.service.js'
 import { storage as defaultStorage, safeFileName, assertObjectPath } from '../../storage/storage.js'
 
 const BUCKET = 'fleet-asset-docs'
+const fileTypes = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
+const documentHeaders = z.object({
+  'x-file-name': encodedFileName.refine(name => !/[\\/]/.test(name) && Object.hasOwn(fileTypes, name.split('.').pop()?.toLowerCase())),
+  'x-file-type': z.string().min(1).max(100)
+}).superRefine((value, ctx) => {
+  if (fileTypes[value['x-file-name'].split('.').pop()?.toLowerCase()] !== value['x-file-type'])
+    ctx.addIssue({ code: 'custom', path: ['x-file-type'], message: 'MIME does not match file extension' })
+})
 const op = (method, url, access, fn, args, extra = {}) => operation({ method, url, access, fn, args, ...extra })
 const base = '/api/fleet'
 
@@ -96,6 +106,6 @@ export function fleetUpload(storage = defaultStorage, now = () => Date.now()) {
 export async function fleetRoutes(app) {
   routeTable(app, fleetRouteTable, { unavailable: 'FLEET_UNAVAILABLE' })
   uploadRoute(app, { url: base + '/documents/files/:ownerType/:ownerId', access: 'fleetEdit', params: uploadParams,
-    headers: z.object({ 'x-file-name': encodedFileName, 'x-file-type': z.string().max(100).optional() }),
+    headers: documentHeaders,
     maxBytes: 25 * 1024 * 1024, handler: fleetUpload(), unavailable: 'FLEET_UNAVAILABLE' })
 }

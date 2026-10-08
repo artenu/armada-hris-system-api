@@ -1,5 +1,6 @@
 import { routeTable } from '../../shared/domain.js'
 import { financialOperation as op } from './financialOperation.js'
+import { payrollFileRoutes } from './payroll.files.js'
 
 // Every endpoint names one audited legacy function. The SQL functions retain
 // their own business and role checks inside the user-context transaction.
@@ -50,4 +51,5 @@ export const payrollRouteTable = [
 
 export async function payrollRoutes(app) {
   routeTable(app, payrollRouteTable, { unavailable: 'PAYROLL_UNAVAILABLE' })
+  payrollFileRoutes(app)
 }

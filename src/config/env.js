@@ -39,13 +39,20 @@ const envSchema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
   REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token'),
   FRONTEND_ORIGIN: z.string().url().optional(),
-  // Phase 2 file workflows; Phase 5 adds the production (NAS) provider.
-  STORAGE_DRIVER: z.enum(['local']).default('local'),
+  STORAGE_DRIVER: z.enum(['local', 'nas']).default('local'),
   STORAGE_LOCAL_ROOT: z.string().min(1).optional(),
+  STORAGE_NAS_ROOT: z.string().min(1).optional(),
+  STORAGE_NAS_VOLUME_ID: z.string().min(8).optional(),
   STORAGE_SIGNING_SECRET: z.string().min(32).optional(),
   PUBLIC_API_ORIGIN: z.string().url().optional()
 }).refine((value) => value.NODE_ENV !== 'production' || Boolean(value.FRONTEND_ORIGIN), {
   path: ['FRONTEND_ORIGIN'], message: 'Required in production'
+}).refine((value) => value.STORAGE_DRIVER !== 'nas' || Boolean(value.STORAGE_NAS_ROOT), {
+  path: ['STORAGE_NAS_ROOT'], message: 'Required for NAS provider'
+}).refine((value) => value.STORAGE_DRIVER !== 'nas' || Boolean(value.STORAGE_NAS_VOLUME_ID), {
+  path: ['STORAGE_NAS_VOLUME_ID'], message: 'Required for NAS provider'
+}).refine((value) => value.NODE_ENV !== 'production' || value.STORAGE_DRIVER === 'nas', {
+  path: ['STORAGE_DRIVER'], message: 'Production requires NAS provider'
 })
 
 const parsed = envSchema.safeParse(process.env)

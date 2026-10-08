@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { runAuthorized, domainError, createCaller } from '../src/shared/domain.js'
-import { createLocalProvider, assertObjectPath, safeFileName, signObjectLink, verifyObjectLink } from '../src/storage/storage.js'
+import { createLocalProvider, createNasProvider, assertObjectPath, safeFileName, signObjectLink, verifyObjectLink } from '../src/storage/storage.js'
 import { selfInventory } from '../src/modules/inventory/inventory.service.js'
 import { queries as recruitmentQueries } from '../src/modules/recruitment/recruitment.repository.js'
 import { PROFILE_FIELDS, profileSchema, selfFillSchema, offeringLetterSchema } from '../src/modules/recruitment/recruitment.schema.js'
@@ -76,8 +76,15 @@ describe('storage provider and signed links', () => {
     const root = mkdtempSync(join(tmpdir(), 'armada-provider-'))
     try {
       const provider = createLocalProvider(root)
+      expect(await provider.health()).toEqual({ status: 'ok' })
       await provider.put('dinas-files', 'trip/lpj/1_a.jpg', Buffer.from('x'))
+      expect(await provider.exists('dinas-files', 'trip/lpj/1_a.jpg')).toBe(true)
+      expect((await provider.metadata('dinas-files', 'trip/lpj/1_a.jpg')).size).toBe(1)
       await expect(provider.put('dinas-files', 'trip/lpj/1_a.jpg', Buffer.from('y'))).rejects.toThrow()
+      await provider.move('dinas-files', 'trip/lpj/1_a.jpg', 'trip/lpj/2_a.jpg')
+      expect(await provider.exists('dinas-files', 'trip/lpj/1_a.jpg')).toBe(false)
+      expect(await provider.exists('dinas-files', 'trip/lpj/2_a.jpg')).toBe(true)
+      await provider.move('dinas-files', 'trip/lpj/2_a.jpg', 'trip/lpj/1_a.jpg')
       expect(await readFile(join(root, 'dinas-files', 'trip', 'lpj', '1_a.jpg'), 'utf8')).toBe('x')
       await provider.remove('dinas-files', 'trip/lpj/1_a.jpg'); await provider.remove('dinas-files', 'trip/lpj/1_a.jpg')
       await expect(provider.open('dinas-files', 'trip/lpj/1_a.jpg')).rejects.toMatchObject({ code: 'OBJECT_NOT_FOUND' })
@@ -92,6 +99,20 @@ describe('storage provider and signed links', () => {
     const [payload, signature] = token.split('.')
     const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(payload, 'base64url')), p: 'other/secret.pdf' })).toString('base64url')
     expect(verifyObjectLink(forged + '.' + signature, 1_000_000, key)).toBeNull()
+  })
+  it('NAS provider refuses reads and writes if the expected volume marker disappears', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'armada-nas-test-'))
+    const marker = join(root, '.armada-ass-nas-volume')
+    try {
+      const provider = createNasProvider(root, 'synthetic-volume-id')
+      expect(await provider.health()).toEqual({ status: 'error', reason: 'NAS_UNAVAILABLE' })
+      await expect(provider.put('training-materials', 's/test.pdf', Buffer.from('x'))).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' })
+      await writeFile(marker, 'synthetic-volume-id\n')
+      expect(await provider.health()).toEqual({ status: 'ok' })
+      await provider.put('training-materials', 's/test.pdf', Buffer.from('x'))
+      await unlink(marker)
+      await expect(provider.open('training-materials', 's/test.pdf')).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' })
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
 

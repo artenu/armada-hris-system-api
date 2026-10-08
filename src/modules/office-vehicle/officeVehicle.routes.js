@@ -73,7 +73,8 @@ export const officeVehicleRouteTable = [
     } }
 ]
 
-const photoHeaders = z.object({ 'x-file-name': encodedFileName, 'x-file-type': z.string().regex(/^(image\/(jpeg|png|gif|webp|bmp|heic|heif)|application\/pdf)$/i) })
+const photoHeaders = z.object({ 'x-file-name': encodedFileName.refine(name => !/[\\/]/.test(name) && /\.(jpe?g|png|gif|webp|bmp|heic|heif|pdf)$/i.test(name)),
+  'x-file-type': z.string().regex(/^(image\/(jpeg|png|gif|webp|bmp|heic|heif)|application\/pdf)$/i) })
 const folders = ['pakai', 'kembali', 'bbm', ...['pakai', 'kembali'].flatMap(stage => SIDES.map(side => `body.${stage}.${side}`))]
 export function officeUpload({ stnk }, storage = defaultStorage, now = () => Date.now()) {
   return async ({ client, params, file, cleanup, request }) => {

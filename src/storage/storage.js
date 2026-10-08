@@ -1,14 +1,17 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { mkdir, writeFile, unlink, stat } from 'node:fs/promises'
+import { createReadStream, constants } from 'node:fs'
+import { access, copyFile, mkdir, readFile, writeFile, unlink, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { env } from '../config/env.js'
 
-// Storage boundary for Phase 2 file workflows. Business metadata stays in
-// PostgreSQL; binaries live behind a provider. DEV uses the local filesystem;
-// the production provider (NAS) is configured in Phase 5.
-export const BUCKETS = new Set(['training-materials', 'dinas-files', 'fleet-asset-docs', 'office-vehicle-photos'])
+// Keep legacy bucket keys stable while moving binaries behind a mounted
+// filesystem. Business metadata and access decisions remain in PostgreSQL.
+export const BUCKETS = new Set([
+  'training-materials', 'dinas-files', 'fleet-asset-docs',
+  'office-vehicle-photos', 'employee-photos', 'announcement-files',
+  'payroll-accountability-files'
+])
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 
 export class StorageError extends Error {
@@ -52,11 +55,63 @@ export function createLocalProvider(root) {
         throw new StorageError('OBJECT_NOT_FOUND')
       }
     },
+    async metadata(bucket, objectPath) {
+      try {
+        const info = await stat(locate(bucket, objectPath))
+        if (!info.isFile()) throw new StorageError('OBJECT_NOT_FOUND')
+        return { size: info.size, modifiedAt: info.mtime.toISOString() }
+      } catch (error) {
+        if (error instanceof StorageError) throw error
+        if (error?.code === 'ENOENT') throw new StorageError('OBJECT_NOT_FOUND')
+        throw error
+      }
+    },
+    async exists(bucket, objectPath) {
+      try { await this.metadata(bucket, objectPath); return true }
+      catch (error) { if (error instanceof StorageError && error.code === 'OBJECT_NOT_FOUND') return false; throw error }
+    },
+    async move(bucket, from, to) {
+      const source = locate(bucket, from), target = locate(bucket, to)
+      await mkdir(dirname(target), { recursive: true })
+      await copyFile(source, target, constants.COPYFILE_EXCL)
+      await unlink(source)
+    },
+    async health() {
+      try {
+        const info = await stat(base)
+        if (!info.isDirectory()) return { status: 'error', reason: 'ROOT_NOT_DIRECTORY' }
+        await access(base, constants.R_OK | constants.W_OK)
+        return { status: 'ok' }
+      } catch { return { status: 'error', reason: 'ROOT_UNAVAILABLE' } }
+    },
     async remove(bucket, objectPath) {
       try { await unlink(locate(bucket, objectPath)) } catch (error) {
         if (error?.code !== 'ENOENT') throw error
       }
-    }
+    },
+    async delete(bucket, objectPath) { return this.remove(bucket, objectPath) }
+  }
+}
+
+export function createNasProvider(root, volumeId) {
+  if (!isAbsolute(root) || typeof volumeId !== 'string' || volumeId.length < 8) throw new StorageError('STORAGE_NOT_CONFIGURED')
+  const mounted = createLocalProvider(root)
+  const marker = join(root, '.armada-ass-nas-volume')
+  const check = async () => {
+    try {
+      const actual = (await readFile(marker, 'utf8')).trim()
+      if (actual !== volumeId) throw new Error('Volume mismatch')
+    } catch { throw new StorageError('STORAGE_UNAVAILABLE') }
+  }
+  return {
+    async health() { try { await check(); return mounted.health() } catch { return { status: 'error', reason: 'NAS_UNAVAILABLE' } } },
+    async put(...args) { await check(); return mounted.put(...args) },
+    async open(...args) { await check(); return mounted.open(...args) },
+    async metadata(...args) { await check(); return mounted.metadata(...args) },
+    async exists(...args) { await check(); return mounted.exists(...args) },
+    async move(...args) { await check(); return mounted.move(...args) },
+    async remove(...args) { await check(); return mounted.remove(...args) },
+    async delete(...args) { await check(); return mounted.delete(...args) }
   }
 }
 
@@ -64,7 +119,9 @@ const backendRoot = fileURLToPath(new URL('../../', import.meta.url))
 const localRoot = env.STORAGE_LOCAL_ROOT
   ? (isAbsolute(env.STORAGE_LOCAL_ROOT) ? env.STORAGE_LOCAL_ROOT : join(backendRoot, env.STORAGE_LOCAL_ROOT))
   : join(backendRoot, 'storage')
-export const storage = createLocalProvider(localRoot)
+export const storage = env.STORAGE_DRIVER === 'nas'
+  ? createNasProvider(env.STORAGE_NAS_ROOT, env.STORAGE_NAS_VOLUME_ID)
+  : createLocalProvider(localRoot)
 
 function signingKey() {
   if (env.STORAGE_SIGNING_SECRET) return env.STORAGE_SIGNING_SECRET

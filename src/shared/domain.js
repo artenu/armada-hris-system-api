@@ -66,7 +66,10 @@ const RULES = [
 export function domainError(error, unavailable = 'OPERATIONS_UNAVAILABLE') {
   if (error instanceof LoginError) return { statusCode: error.statusCode, body: { error: error.code } }
   if (error instanceof StorageError) return error.code === 'INVALID_OBJECT_PATH'
-    ? { statusCode: 400, body: { error: 'INVALID_REQUEST' } } : { statusCode: 404, body: { error: 'NOT_FOUND' } }
+    ? { statusCode: 400, body: { error: 'INVALID_REQUEST' } }
+    : error.code === 'STORAGE_UNAVAILABLE' || error.code === 'STORAGE_NOT_CONFIGURED'
+      ? { statusCode: 503, body: { error: 'STORAGE_UNAVAILABLE' } }
+      : { statusCode: 404, body: { error: 'NOT_FOUND' } }
   const code = error?.code
   if (code === 'P0001' && typeof error.message === 'string') {
     const message = error.message.trim().slice(0, 500)

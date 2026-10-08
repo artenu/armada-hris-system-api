@@ -13,6 +13,11 @@ export const visibilitySchema = z.object({ visible: z.boolean() }).strict()
 export const MATERIAL_MAX_BYTES = 50 * 1024 * 1024
 // The legacy material input accepts .pdf/.ppt/.pptx only.
 export const uploadHeaders = z.object({
-  'x-file-name': encodedFileName.refine(name => /\.(pdf|pptx?)$/i.test(name)),
+  'x-file-name': encodedFileName.refine(name => !/[\\/]/.test(name) && /\.(pdf|pptx?)$/i.test(name)),
   'x-file-type': z.string().max(100).regex(/^$|^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i).optional()
+}).superRefine((value, ctx) => {
+  const mime = { pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }[value['x-file-name'].split('.').pop()?.toLowerCase()]
+  if (value['x-file-type'] && value['x-file-type'] !== mime)
+    ctx.addIssue({ code: 'custom', path: ['x-file-type'], message: 'MIME does not match file extension' })
 })

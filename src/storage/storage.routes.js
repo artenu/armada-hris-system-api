@@ -24,7 +24,9 @@ export function storageRoutes(app, { storage = defaultStorage } = {}) {
         .header('Cache-Control', 'private, no-store')
         .send(file.stream)
     } catch (error) {
-      if (error instanceof StorageError) return reply.code(404).send({ error: 'NOT_FOUND' })
+      if (error instanceof StorageError) return error.code === 'STORAGE_UNAVAILABLE'
+        ? reply.code(503).send({ error: 'STORAGE_UNAVAILABLE' })
+        : reply.code(404).send({ error: 'NOT_FOUND' })
       return reply.code(500).send({ error: 'STORAGE_UNAVAILABLE' })
     }
   })

@@ -32,7 +32,7 @@ export const tripDecisionSchema = z.object({ note: optionalText(5000), takeover_
 export const fileLinkSchema = z.object({ path: z.string().min(1).max(500) }).strict()
 export const PHOTO_MAX_BYTES = 15 * 1024 * 1024
 export const photoHeaders = z.object({
-  'x-file-name': encodedFileName,
+  'x-file-name': encodedFileName.refine(name => !/[\\/]/.test(name) && /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i.test(name)),
   // Legacy LPJ input accepts image/* only; active SVG content is excluded.
   'x-file-type': z.string().regex(/^image\/(jpeg|png|gif|webp|bmp|heic|heif)$/i)
 })
