@@ -9,12 +9,13 @@ import dotenv from 'dotenv'
 import { backendRoot, credentialsPath, fixturePath, validateTarget, validateFixture, assertIgnoredCredentialPath } from './seed-dev.mjs'
 
 let stage = 'local guards'
-const api = 'http://localhost:3001'
+const api = process.env.DEV_API_BASE_URL ?? 'http://localhost:3001'
 const results = []
 const check = (label, condition) => { assert.ok(condition, label); results.push(label) }
 
 async function main() {
   assert.equal(process.argv.length, 2)
+  assert.match(api, /^http:\/\/localhost:300[12]$/)
   dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
   validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
   assert.equal(process.env.DB_USER, 'armada_app_dev'); assert.ok(!process.env.DATABASE_URL); assertIgnoredCredentialPath()
@@ -266,13 +267,12 @@ async function main() {
   const kpiItems = await result('GET', `/api/fleet/employees/${devEmployee.id}/kpi-items`, hcga)
   if (Array.isArray(kpiItems) && kpiItems.length) {
     await expectStatus(403, 'POST', `/api/fleet/service-orders/${orderId}/kpi-evidence`, director, { target_item_id: kpiItems[0].target_item_id })
-    // Known V17.37 defect (not changed here): the function inserts status 'DONE'
-    // while kpi_evidence_entries only allows 'Ya'/'Tidak'. The API must fail
-    // cleanly and the transaction must roll back the service-order flag.
+    // Migration 010 maps completed service evidence to the existing 'Ya' value.
+    // The entry and service-order flag must advance together.
     const evidence = await request('POST', `/api/fleet/service-orders/${orderId}/kpi-evidence`, hcga, { target_item_id: kpiItems[0].target_item_id })
     const services = await result('GET', `/api/fleet/service-workspace?unit_id=${unitId}`, hcga)
     const order = JSON.stringify(services).includes('"kpi_evidence_recorded":true')
-    check('legacy service KPI evidence defect surfaces as INVALID_VALUE and rolls back', evidence.status === 422 && evidence.body.error === 'INVALID_VALUE' && !order)
+    check('service KPI evidence is recorded as completed and the order flag advances', evidence.status === 200 && order)
   }
 
   // ---------------- Assessment ----------------

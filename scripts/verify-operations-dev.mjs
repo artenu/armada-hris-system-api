@@ -15,8 +15,10 @@ async function main() {
  const lines=(await readFile(credentialsPath,'utf8')).split(/\r?\n/)
  const password=name=>lines[lines.indexOf(name)+1]
  const tokens=[]
+ const api=process.env.DEV_API_BASE_URL??'http://localhost:3001'
+ assert.match(api,/^http:\/\/localhost:300[12]$/)
  async function request(path,token,body) {
-  const r=await fetch('http://localhost:3001'+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})})
+  const r=await fetch(api+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})})
   return {status:r.status,body:r.status===204?null:await r.json()}
  }
  const get=async(path,token)=>{const r=await request(path,token);assert.equal(r.status,200);return r.body}

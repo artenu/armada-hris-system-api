@@ -19,6 +19,8 @@ import { fleetRoutes } from './modules/fleet/fleet.routes.js'
 import { officeVehicleRoutes } from './modules/office-vehicle/officeVehicle.routes.js'
 import { kpiRoutes } from './modules/kpi/kpi.routes.js'
 import { assessmentRoutes } from './modules/assessment/assessment.routes.js'
+import { payrollRoutes } from './modules/payroll/payroll.routes.js'
+import { depositRoutes } from './modules/deposits/deposits.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -26,6 +28,7 @@ import { env } from './config/env.js'
 export const AUTH_LOG_REDACTIONS = [
   'req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie',
   'password', 'new_password', 'encrypted_password', 'passwordHash', 'token_hash',
+  'pin', 'current_pin', 'new_pin', 'p_pin', 'p_current_pin', 'p_new_pin',
   'token', 'accessToken', 'refreshToken', 'access_token', 'refresh_token'
 ]
 
@@ -63,6 +66,8 @@ export function buildApp() {
   app.register(officeVehicleRoutes)
   app.register(kpiRoutes)
   app.register(assessmentRoutes)
+  app.register(payrollRoutes)
+  app.register(depositRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {

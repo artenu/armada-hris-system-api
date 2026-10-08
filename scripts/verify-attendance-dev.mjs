@@ -52,7 +52,8 @@ async function main() {
     assert.equal((await client.query("SELECT nullif(current_setting('app.user_id',true),'') AS context")).rows[0].context, null)
   } finally { await client.end() }
 
-  const origin = 'http://localhost:3001'
+  const origin = process.env.DEV_API_BASE_URL ?? 'http://localhost:3001'
+  assert.match(origin, /^http:\/\/localhost:300[12]$/)
   async function request(path, token, payload) {
     const response = await fetch(origin + path, { method: payload ? 'POST' : 'GET',
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(payload ? { 'Content-Type': 'application/json' } : {}) },

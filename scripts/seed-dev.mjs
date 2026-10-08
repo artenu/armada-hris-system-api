@@ -122,6 +122,28 @@ const phase3Ownership = {
 }
 export const phase2Ownership = {
   ...phase3Ownership,
+  // Phase 4 financial fixtures are synthetic and belong to the existing DEV
+  // employees. Keep the normal seed's non-synthetic-data audit effective after
+  // the separate financial seed or local financial E2E has run.
+  'public.attendance_periods': "x.code LIKE 'DEV-P4-%' AND x.company_id IN (SELECT id FROM public.companies WHERE code LIKE 'DEV-%' OR code='ALI')",
+  'public.operational_period_days': "x.attendance_period_id IN (SELECT id FROM public.attendance_periods WHERE code LIKE 'DEV-P4-%')",
+  'public.payroll_runs': "x.source_ref LIKE 'DEV PHASE4 SYNTHETIC%' OR (x.period_start='2026-09-26'::date AND x.period_end='2026-10-25'::date AND (x.source_ref LIKE 'COPY:f4000000-0000-4000-8000-000000000001%' OR x.source_ref='AUTO FROM ATTENDANCE PERIOD DEV-P4-2026-10'))",
+  'public.payroll_employee_results': 'x.employee_id IN (' + devEmployees + ") AND x.payroll_run_id IN (SELECT id FROM public.payroll_runs WHERE source_ref LIKE 'DEV PHASE4 SYNTHETIC%' OR source_ref LIKE 'COPY:f4000000-0000-4000-8000-000000000001%')",
+  'public.employee_compensations': 'x.employee_id IN (' + devEmployees + ") AND (x.note='DEV PHASE4 SYNTHETIC' OR x.source_payroll_run_id='f4000000-0000-4000-8000-000000000001'::uuid)",
+  'public.payroll_access_control': "x.singleton=true AND (x.updated_by IS NULL OR x.updated_by IN (SELECT user_id FROM public.app_users WHERE email LIKE '%@auth.ass.armada.internal'))",
+  'public.payroll_employee_overrides': 'x.payroll_result_id IN (SELECT id FROM public.payroll_employee_results WHERE employee_id IN (' + devEmployees + '))',
+  'public.payroll_employee_period_controls': 'x.employee_id IN (' + devEmployees + ')',
+  'public.payroll_income_adjustments': 'x.employee_id IN (' + devEmployees + ')',
+  'public.payroll_payment_decisions': 'x.payroll_result_id IN (SELECT id FROM public.payroll_employee_results WHERE employee_id IN (' + devEmployees + '))',
+  'public.payroll_result_reviews': 'x.payroll_result_id IN (SELECT id FROM public.payroll_employee_results WHERE employee_id IN (' + devEmployees + '))',
+  'public.payroll_run_history': "x.payroll_run_id IN (SELECT id FROM public.payroll_runs WHERE source_ref LIKE 'DEV PHASE4 SYNTHETIC%' OR source_ref LIKE 'COPY:f4000000-0000-4000-8000-000000000001%')",
+  'public.payroll_accountability_reports': "x.payroll_run_id IN (SELECT id FROM public.payroll_runs WHERE source_ref LIKE 'DEV PHASE4 SYNTHETIC%' OR source_ref LIKE 'COPY:f4000000-0000-4000-8000-000000000001%') AND x.prepared_by_name LIKE 'DEV %' AND x.approved_by_name LIKE 'DEV %'",
+  'public.payroll_accountability_attachments': "x.report_id IN (SELECT id FROM public.payroll_accountability_reports WHERE prepared_by_name LIKE 'DEV %' AND approved_by_name LIKE 'DEV %')",
+  'public.employee_deposit_accounts': 'x.employee_id IN (' + devEmployees + ')',
+  'public.employee_deposit_balance_snapshots': 'x.employee_id IN (' + devEmployees + ')',
+  'public.employee_deposit_ledger': 'x.employee_id IN (' + devEmployees + ')',
+  'public.employee_loans': 'x.employee_id IN (' + devEmployees + ')',
+  'public.employee_loan_installments': 'x.loan_id IN (SELECT id FROM public.employee_loans WHERE employee_id IN (' + devEmployees + '))',
   'public.kpi_periods': "x.code LIKE 'DEV-%'",
   'public.assessment_policies': "x.code = 'PEOPLE-REVIEW' AND x.name LIKE 'DEV %'",
   'public.assessment_questions': "x.question_text LIKE 'DEV %'",

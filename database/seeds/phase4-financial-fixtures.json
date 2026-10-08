@@ -1,0 +1,16 @@
+{
+  "source_run_id": "f4000000-0000-4000-8000-000000000001",
+  "source_start": "2026-08-26",
+  "source_end": "2026-09-25",
+  "target_start": "2026-09-26",
+  "target_end": "2026-10-25",
+  "target_period_id": "f4000000-0000-4000-8000-000000000002",
+  "deposit_snapshot_id": "f4000000-0000-4000-8000-000000000003",
+  "deposit_snapshot_date": "2026-09-25",
+  "company_id": "b2cfd363-9d96-433a-b9ac-4be67b5e598b",
+  "employees": [
+    { "id": "75d5a269-ff7a-4154-b18b-155831ba0007", "result_id": "f4000000-0000-4000-8000-000000000011", "compensation_id": "f4000000-0000-4000-8000-000000000021", "salary": 5000000, "attendance_allowance": 350000, "fixed_allowance": 150000, "meal_allowance": 0, "bpjs_health_base": 5000000, "bpjs_employment_base": 5000000, "deposit": 125000, "payable_days": 26 },
+    { "id": "db857df6-a547-4bbc-86ca-e47519b7fd15", "result_id": "f4000000-0000-4000-8000-000000000012", "compensation_id": "f4000000-0000-4000-8000-000000000022", "salary": 6500000, "attendance_allowance": 500000, "fixed_allowance": 250000, "meal_allowance": 0, "bpjs_health_base": 6500000, "bpjs_employment_base": 6500000, "deposit": 0, "payable_days": 24 },
+    { "id": "7aaf168e-6bfa-469a-9129-9c01953ad411", "result_id": "f4000000-0000-4000-8000-000000000013", "compensation_id": "f4000000-0000-4000-8000-000000000023", "salary": 8000000, "attendance_allowance": 0, "fixed_allowance": 750000, "meal_allowance": 0, "bpjs_health_base": 8000000, "bpjs_employment_base": 8000000, "deposit": 0, "payable_days": 26 }
+  ]
+}
