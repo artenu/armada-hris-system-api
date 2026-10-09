@@ -35,6 +35,15 @@ const auth = () => ({ authorization: 'Bearer ' + app.jwt.sign({ sub: id }) })
 const sqlCalls = () => db.calls.filter(([sql]) => sql.startsWith('SELECT public.') && !sql.includes('p2_viewer()'))
 
 describe('Phase 4 fixed financial API', () => {
+  it('offers report periods through a fixed authorized V17 function and rejects unknown kinds', async () => {
+    db.result = { available_periods: [{ run_id: id, period_start: '2026-09-01', period_end: '2026-09-30', status: 'paid' }], rows: [{ secret: 'not-returned' }] }
+    const response = await app.inject({ method: 'GET', url: '/api/me/payroll/report-periods?kind=PPH21', headers: auth() })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().items).toHaveLength(1)
+    expect(JSON.stringify(response.json())).not.toContain('secret')
+    expect(sqlCalls().at(-1)[0]).toBe('SELECT public.get_payroll_pph21_view(NULL::uuid) AS result')
+    expect((await app.inject({ method: 'GET', url: '/api/me/payroll/report-periods?kind=OTHER', headers: auth() })).statusCode).toBe(400)
+  })
   it('declares fixed functions and scoped routes, never a frontend-selected SQL function', () => {
     const all = [...payrollRouteTable, ...depositRouteTable]
     expect(all.length).toBeGreaterThan(35)

@@ -32,3 +32,24 @@ export async function getReferences(userId, kind, repo = repository, authorize =
     items: await repo.listReferences(client, kind)
   }))
 }
+
+export async function getEmployeeDetail(userId, id, repo = repository, authorize = authorizeDirectory) {
+  await authorize(userId)
+  return repo.withUserContext(userId, client => repo.findEmployeeDetail(client, id))
+}
+
+export async function addEmployee(userId, input, repo = repository, authorize = authorizeDirectory) {
+  await authorize(userId)
+  return repo.withUserContext(userId, async client => {
+    const id = await repo.createEmployee(client, input)
+    return { id, employee: await repo.findEmployeeDetail(client, id) }
+  })
+}
+
+export async function editEmployee(userId, id, input, repo = repository, authorize = authorizeDirectory) {
+  await authorize(userId)
+  return repo.withUserContext(userId, async client => {
+    await repo.updateEmployee(client, id, input)
+    return { employee: await repo.findEmployeeDetail(client, id) }
+  })
+}

@@ -21,6 +21,7 @@ import { kpiRoutes } from './modules/kpi/kpi.routes.js'
 import { assessmentRoutes } from './modules/assessment/assessment.routes.js'
 import { payrollRoutes } from './modules/payroll/payroll.routes.js'
 import { depositRoutes } from './modules/deposits/deposits.routes.js'
+import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -68,6 +69,7 @@ export function buildApp() {
   app.register(assessmentRoutes)
   app.register(payrollRoutes)
   app.register(depositRoutes)
+  app.register(dashboardRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {
