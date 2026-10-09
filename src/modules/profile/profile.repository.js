@@ -3,15 +3,15 @@ export { withUserContext } from '../../database/transaction.js'
 export async function findEmployee(client, userId, employeeId) {
   const result = await client.query(`
     SELECT e.id, e.employee_no, e.full_name, e.work_email, e.mobile_phone,
+           e.personal_email, e.birth_place,
+           to_char(e.birth_date, 'YYYY-MM-DD') AS birth_date,
+           e.gender, e.marital_status, e.emergency_contact_name,
+           e.emergency_contact_phone,
+           to_char(e.join_date, 'YYYY-MM-DD') AS join_date,
+           e.grade, e.employment_type,
            coalesce(e.lifecycle_status, e.status::text) AS employment_status,
-           c.name AS company, d.name AS department, v.name AS division,
-           p.name AS position, wl.name AS work_location
-    FROM public.employees e
-    LEFT JOIN public.companies c ON c.id = e.company_id
-    LEFT JOIN public.positions p ON p.id = e.position_id
-    LEFT JOIN public.divisions v ON v.id = p.division_id
-    LEFT JOIN public.departments d ON d.id = v.department_id
-    LEFT JOIN public.work_locations wl ON wl.id = e.work_location_id
+           e.company, e.department, e.division, e.position, e.work_location
+    FROM public.employee_directory e
     WHERE e.id = $2
       AND EXISTS (
         SELECT 1 FROM public.app_users au
