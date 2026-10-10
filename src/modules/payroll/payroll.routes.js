@@ -1,4 +1,6 @@
-import { routeTable } from '../../shared/domain.js'
+import { z } from 'zod'
+import { authenticate } from '../../middleware/authenticate.js'
+import { domainController, routeTable } from '../../shared/domain.js'
 import { financialOperation as op } from './financialOperation.js'
 import { payrollFileRoutes } from './payroll.files.js'
 
@@ -51,5 +53,15 @@ export const payrollRouteTable = [
 
 export async function payrollRoutes(app) {
   routeTable(app, payrollRouteTable, { unavailable: 'PAYROLL_UNAVAILABLE' })
+  app.get('/api/me/payroll/report-periods', { preHandler: authenticate,
+    handler: domainController({ access: 'member', unavailable: 'PAYROLL_UNAVAILABLE',
+      query: z.object({ kind: z.enum(['PPH21', 'ENTITY_BREAKDOWN']) }).strict(),
+      handler: async ({ client, query }) => {
+        const sql = query.kind === 'PPH21'
+          ? 'SELECT public.get_payroll_pph21_view(NULL::uuid) AS result'
+          : 'SELECT public.get_payroll_entity_breakdown(NULL::uuid) AS result'
+        const { rows } = await client.query(sql)
+        return { items: rows[0]?.result?.available_periods ?? [] }
+      } }) })
   payrollFileRoutes(app)
 }

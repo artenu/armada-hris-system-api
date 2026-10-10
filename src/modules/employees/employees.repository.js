@@ -57,3 +57,53 @@ export async function listReferences(client, kind) {
   const result = await client.query(references[kind])
   return result.rows
 }
+
+export async function findEmployeeDetail(client, id) {
+  const { rows } = await client.query(`
+    SELECT id, employee_no, full_name, status,
+      to_char(join_date,'YYYY-MM-DD') AS join_date,
+      to_char(inactive_date,'YYYY-MM-DD') AS inactive_date,
+      work_email, personal_email, mobile_phone, birth_place,
+      to_char(birth_date,'YYYY-MM-DD') AS birth_date, gender,
+      marital_status, id_number, emergency_contact_name, emergency_contact_phone,
+      employment_relationship, lifecycle_status,
+      to_char(probation_start,'YYYY-MM-DD') AS probation_start,
+      to_char(probation_end,'YYYY-MM-DD') AS probation_end,
+      to_char(permanent_date,'YYYY-MM-DD') AS permanent_date,
+      to_char(separation_effective_date,'YYYY-MM-DD') AS separation_effective_date,
+      company_id, company,
+      department, division, position_id, position, grade, work_location_id,
+      work_location, employment_type_id, employment_type, education_level
+    FROM public.employee_directory WHERE id = $1`, [id])
+  if (!rows[0]) return null
+  const addresses = await client.query(`
+    SELECT a.address_type, a.street_address, a.postal_code,
+      province.name AS province, city.name AS city,
+      district.name AS district, village.name AS village
+    FROM public.employee_addresses a
+    LEFT JOIN public.indonesia_provinces province ON province.code = a.province_code
+    LEFT JOIN public.indonesia_cities city ON city.code = a.city_code
+    LEFT JOIN public.indonesia_districts district ON district.code = a.district_code
+    LEFT JOIN public.indonesia_villages village ON village.code = a.village_code
+    WHERE a.employee_id = $1 ORDER BY a.address_type`, [id])
+  return { ...rows[0], addresses: addresses.rows }
+}
+
+export async function createEmployee(client, input) {
+  const { rows } = await client.query(`SELECT public.create_employee(
+    $1::text,$2::text,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::date,$8::text
+  ) AS id`, [input.employee_no, input.full_name, input.position_id,
+    input.work_location_id, input.employment_type_id, null,
+    input.join_date ?? null, input.work_email ?? null])
+  return rows[0].id
+}
+
+export async function updateEmployee(client, id, input) {
+  await client.query(`SELECT public.api_update_employee_profile_nonfinancial(
+    $1::uuid,$2::text,$3::uuid,$4::uuid,$5::uuid,
+    $6::date,$7::text,$8::public.employee_status,$9::date,$10::text
+  )`, [id, input.full_name, input.position_id, input.work_location_id,
+    input.employment_type_id, input.join_date ?? null,
+    input.work_email ?? null, input.status, input.inactive_date ?? null,
+    input.note ?? 'Perubahan melalui Employee Master'])
+}

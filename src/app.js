@@ -21,6 +21,7 @@ import { kpiRoutes } from './modules/kpi/kpi.routes.js'
 import { assessmentRoutes } from './modules/assessment/assessment.routes.js'
 import { payrollRoutes } from './modules/payroll/payroll.routes.js'
 import { depositRoutes } from './modules/deposits/deposits.routes.js'
+import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -46,7 +47,7 @@ export function buildApp() {
   app.register(cors, {
     origin: env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
     credentials: true,
-    methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
   })
   if (env.JWT_ACCESS_SECRET) {
     app.register(jwt, { secret: env.JWT_ACCESS_SECRET })
@@ -69,6 +70,7 @@ export function buildApp() {
   app.register(assessmentRoutes)
   app.register(payrollRoutes)
   app.register(depositRoutes)
+  app.register(dashboardRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {
