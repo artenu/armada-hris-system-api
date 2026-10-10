@@ -45,7 +45,8 @@ export function buildApp() {
   app.register(cookie)
   app.register(cors, {
     origin: env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']
   })
   if (env.JWT_ACCESS_SECRET) {
     app.register(jwt, { secret: env.JWT_ACCESS_SECRET })
