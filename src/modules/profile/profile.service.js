@@ -35,7 +35,17 @@ export async function getProfile(userId, repo = repository, getAuthorizedUser = 
         work_location: row.work_location,
         work_email: row.work_email,
         phone: row.mobile_phone,
-        employment_status: row.employment_status
+        employment_status: row.employment_status,
+        personal_email: row.personal_email,
+        birth_place: row.birth_place,
+        birth_date: row.birth_date,
+        gender: row.gender,
+        marital_status: row.marital_status,
+        emergency_contact_name: row.emergency_contact_name,
+        emergency_contact_phone: row.emergency_contact_phone,
+        join_date: row.join_date,
+        grade: row.grade,
+        employment_type: row.employment_type
       },
       addresses: addressRows.map((address) => ({
         address_type: address.address_type,
