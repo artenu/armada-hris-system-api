@@ -107,3 +107,23 @@ it('aggregates HCGA attendance rows without returning employee identities', asyn
   expect(response.json()).toMatchObject({ recorded: 2, present: 1, late: 1, absent: 1 })
   expect(JSON.stringify(response.json())).not.toContain('hidden')
 })
+
+it('serves V17 dashboard widgets to HCGA/Director and narrows the Director workspace', async () => {
+  expect((await app.inject({ url: '/api/dashboard/attendance-detail', headers: headers() })).statusCode).toBe(403)
+  expect((await app.inject({ url: '/api/dashboard/hcga-command-summary', headers: headers() })).statusCode).toBe(403)
+  expect((await app.inject({ url: '/api/dashboard/director', headers: headers() })).statusCode).toBe(403)
+  state.viewer = { ...state.viewer, director: true }
+  state.result = { period: { start_date: '2026-09-26', end_date: '2026-10-25' }, rows: [] }
+  expect((await app.inject({ url: '/api/dashboard/attendance-detail', headers: headers() })).json().period.end_date).toBe('2026-10-25')
+  state.result = { selected_period_id: id, profile: { full_name: 'DEV Director', id }, periods: [{ id, code: 'P1', extra: 1 }],
+    pending_requests: [{ id, request_no: 'REQ-1', title: 'Cuti', details: 'private', payload: { start_date: '2026-10-01' }, requester_name: 'DEV' }],
+    kpi_reviews: [{ id, employee_name: 'DEV', total_score: 88, reviewer_name: 'HCGA', scores: [{ name: 'Target', actual: 90, source: 'employee' }] }] }
+  const response = await app.inject({ url: `/api/dashboard/director?period_id=${id}`, headers: headers() })
+  expect(response.statusCode).toBe(200)
+  const body = response.json()
+  expect(body.pending_requests[0]).not.toHaveProperty('details'); expect(body.pending_requests[0]).not.toHaveProperty('payload')
+  expect(body.kpi_reviews[0]).not.toHaveProperty('reviewer_name'); expect(body.kpi_reviews[0].scores[0]).not.toHaveProperty('source')
+  expect(body.profile).not.toHaveProperty('id')
+  expect(state.calls.some(([sql, values]) => sql.includes('get_director_dashboard($1::uuid)') && values[0] === id)).toBe(true)
+  expect((await app.inject({ url: '/api/dashboard/director?period_id=bad', headers: headers() })).statusCode).toBe(400)
+})
