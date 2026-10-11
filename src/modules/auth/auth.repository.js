@@ -95,3 +95,12 @@ export async function revokeAllRefreshSessions(client, userId) {
     WHERE user_id = $1 AND revoked_at IS NULL
   `, [userId])
 }
+
+// Voluntary password change keeps the session that made the change.
+export async function revokeOtherRefreshSessions(client, userId, keepTokenHash) {
+  await client.query(`
+    UPDATE auth.refresh_sessions
+    SET revoked_at = now(), last_used_at = now()
+    WHERE user_id = $1 AND revoked_at IS NULL AND token_hash IS DISTINCT FROM $2
+  `, [userId, keepTokenHash])
+}

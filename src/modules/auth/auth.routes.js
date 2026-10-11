@@ -1,5 +1,5 @@
 import { authenticate } from '../../middleware/authenticate.js'
-import { loginController, meController, refreshController, logoutController, changeRequiredPasswordController } from './auth.controller.js'
+import { loginController, meController, refreshController, logoutController, changeRequiredPasswordController, changeOwnPasswordController } from './auth.controller.js'
 
 export async function authRoutes(app) {
   app.decorateRequest('authUserId', null)
@@ -12,4 +12,7 @@ export async function authRoutes(app) {
   app.post('/api/auth/change-required-password', {
     preHandler: authenticate
   }, changeRequiredPasswordController)
+  app.post('/api/auth/change-password', {
+    preHandler: authenticate, config: { rateLimit: { max: 5, timeWindow: '1 minute' } }
+  }, changeOwnPasswordController)
 }

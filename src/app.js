@@ -26,6 +26,7 @@ import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js'
 import { accountRoutes } from './modules/accounts/accounts.routes.js'
 import { taskRoutes } from './modules/tasks/tasks.routes.js'
 import { announcementRoutes } from './modules/announcements/announcements.routes.js'
+import { essRoutes } from './modules/ess/ess.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -79,6 +80,7 @@ export function buildApp() {
   app.register(accountRoutes)
   app.register(taskRoutes)
   app.register(announcementRoutes)
+  app.register(essRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {

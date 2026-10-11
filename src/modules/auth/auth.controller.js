@@ -1,6 +1,6 @@
 import { env } from '../../config/env.js'
 import { loginSchema, normalizeLoginIdentifier, changeRequiredPasswordSchema } from './auth.schema.js'
-import { login, getMe, refresh, logout, changeRequiredPassword, LoginError } from './auth.service.js'
+import { login, getMe, refresh, logout, changeRequiredPassword, changeOwnPassword, LoginError } from './auth.service.js'
 import { ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS } from './auth.tokens.js'
 
 export async function loginController(request, reply) {
@@ -94,6 +94,19 @@ export async function changeRequiredPasswordController(request, reply) {
     if (error instanceof LoginError) {
       return reply.code(error.statusCode).send({ error: error.code })
     }
+    throw error
+  }
+}
+
+// The refresh cookie is scoped to /api/auth, so it identifies the session to keep.
+export async function changeOwnPasswordController(request, reply) {
+  const parsed = changeRequiredPasswordSchema.safeParse(request.body)
+  if (!parsed.success) return reply.code(400).send({ error: 'INVALID_REQUEST' })
+  try {
+    await changeOwnPassword(request.authUserId, parsed.data.new_password, request.cookies?.[env.REFRESH_COOKIE_NAME])
+    return { changed: true }
+  } catch (error) {
+    if (error instanceof LoginError) return reply.code(error.statusCode).send({ error: error.code })
     throw error
   }
 }

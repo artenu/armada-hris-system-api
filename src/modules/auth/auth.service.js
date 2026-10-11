@@ -147,3 +147,19 @@ export async function changeRequiredPassword(userId, newPassword, repo = reposit
     await repo.revokeAllRefreshSessions(client, userId)
   })
 }
+
+// V17 "Pengaturan > Ganti kata sandi" (supabase.auth.updateUser({ password })).
+// Same password policy and hashing as the required change; other sessions are
+// revoked and the current one continues, as V17 kept the user signed in.
+export async function changeOwnPassword(userId, newPassword, currentRefreshToken, repo = repository) {
+  return repo.withUserContext(userId, async (client) => {
+    const authUser = await repo.findAuthUserById(client, userId)
+    const user = await repo.findAppUser(client, userId)
+    if (!authUserAllowed(authUser) || !user || user.status !== 'active') throw unauthorized()
+    if (user.mfa_required) throw new LoginError(403, 'MFA_REQUIRED')
+    if (user.must_change_password) throw new LoginError(403, 'PASSWORD_CHANGE_REQUIRED')
+    const passwordHash = await bcrypt.hash(newPassword, PASSWORD_BCRYPT_COST)
+    if (await repo.updateAuthPassword(client, userId, passwordHash) !== 1) throw unauthorized()
+    await repo.revokeOtherRefreshSessions(client, userId, currentRefreshToken ? hashRefreshToken(currentRefreshToken) : null)
+  })
+}
