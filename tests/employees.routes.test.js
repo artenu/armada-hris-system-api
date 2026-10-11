@@ -94,4 +94,12 @@ it('requires JWT and validates narrow employee detail and mutations', async () =
     payload: { ...base, status: 'active', ptkp_code: 'TK/0' } })).statusCode).toBe(400)
   expect((await app.inject({ method: 'PATCH', url: `/api/employees/${id}`, headers,
     payload: { ...base, status: 'active' } })).statusCode).toBe(200)
+  const lifecycle = { ...base, employee_no: 'EMP-10', employment_relationship: 'pkwt',
+    contract_start: '2026-10-12', contract_end: '2027-10-11', contract_no: 'DEV-CONTRACT',
+    probation_end: null, ptkp_code: 'TK/0', education_level: 'S1' }
+  expect((await app.inject({ method: 'POST', url: '/api/employees', headers,
+    payload: lifecycle })).statusCode).toBe(201)
+  expect(addEmployee).toHaveBeenCalledWith(userId, lifecycle)
+  expect((await app.inject({ method: 'POST', url: '/api/employees', headers,
+    payload: { ...lifecycle, contract_end: null } })).statusCode).toBe(400)
 })

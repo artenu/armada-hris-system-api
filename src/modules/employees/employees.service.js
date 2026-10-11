@@ -41,7 +41,8 @@ export async function getEmployeeDetail(userId, id, repo = repository, authorize
 export async function addEmployee(userId, input, repo = repository, authorize = authorizeDirectory) {
   await authorize(userId)
   return repo.withUserContext(userId, async client => {
-    const id = await repo.createEmployee(client, input)
+    const id = input.employment_relationship
+      ? await repo.createEmployeeLifecycle(client, input) : await repo.createEmployee(client, input)
     return { id, employee: await repo.findEmployeeDetail(client, id) }
   })
 }
@@ -50,6 +51,7 @@ export async function editEmployee(userId, id, input, repo = repository, authori
   await authorize(userId)
   return repo.withUserContext(userId, async client => {
     await repo.updateEmployee(client, id, input)
+    if (Object.hasOwn(input, 'education_level')) await repo.setEmployeeEducation(client, id, input.education_level)
     return { employee: await repo.findEmployeeDetail(client, id) }
   })
 }

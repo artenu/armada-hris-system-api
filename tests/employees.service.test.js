@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { authorizeDirectory, getEmployees, getReferences } from '../src/modules/employees/employees.service.js'
+import { authorizeDirectory, getEmployees, getReferences, addEmployee, editEmployee } from '../src/modules/employees/employees.service.js'
 
 const userId = '00000000-0000-4000-8000-000000000001'
 const hcga = { roles: [{ role: 'function_admin', function_code: 'HCGA' }], must_change_password: false }
@@ -39,4 +39,17 @@ it('loads reference rows only after directory authorization', async () => {
   expect(await getReferences(userId, 'companies', repo, async () => hcga))
     .toEqual({ items: [{ id: 'id', name: 'Company' }] })
   expect(repo.withUserContext).toHaveBeenCalledWith(userId, expect.any(Function))
+})
+
+it('creates V17 lifecycle atomically and saves education only through narrow compatibility functions', async () => {
+  const repo = { withUserContext: vi.fn(async (_id, action) => action({})),
+    createEmployeeLifecycle: vi.fn(async () => 'new-id'), createEmployee: vi.fn(),
+    updateEmployee: vi.fn(), setEmployeeEducation: vi.fn(),
+    findEmployeeDetail: vi.fn(async () => ({ id: 'new-id' })) }
+  const input = { employment_relationship: 'pkwt', education_level: 'S1' }
+  expect((await addEmployee(userId, input, repo, async () => hcga)).id).toBe('new-id')
+  expect(repo.createEmployeeLifecycle).toHaveBeenCalledWith(expect.anything(), input)
+  expect(repo.createEmployee).not.toHaveBeenCalled()
+  await editEmployee(userId, 'new-id', { education_level: null }, repo, async () => hcga)
+  expect(repo.setEmployeeEducation).toHaveBeenCalledWith(expect.anything(), 'new-id', null)
 })

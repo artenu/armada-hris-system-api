@@ -31,7 +31,60 @@ it('rejects unauthenticated and unauthorized dashboard reads before business SQL
   expect((await app.inject('/api/dashboard/director-summary')).statusCode).toBe(401)
   expect((await app.inject({ url: '/api/dashboard/director-summary', headers: headers() })).statusCode).toBe(403)
   expect((await app.inject({ url: '/api/dashboard/hcga-attendance', headers: headers() })).statusCode).toBe(403)
+  expect((await app.inject({ url: '/api/dashboard/people-radar', headers: headers() })).statusCode).toBe(403)
+  expect((await app.inject({ method: 'POST', url: `/api/dashboard/employees/${id}/confirm-permanent`, headers: headers(),
+    payload: { assessment_id: id, note: null } })).statusCode).toBe(403)
   expect(state.calls.some(([sql]) => sql.includes('get_director_dashboard(') || sql.includes('get_attendance_dashboard_detail('))).toBe(false)
+})
+
+it('projects V17 People Radar and forwards only fixed, authorized legacy actions', async () => {
+  state.viewer = { ...state.viewer, hcga: true }
+  state.result = { birthdays: [{ full_name: 'DEV Person', days_remaining: 2 }], employment_reminders: [] }
+  const radar = await app.inject({ url: '/api/dashboard/people-radar', headers: headers() })
+  expect(radar.statusCode).toBe(200)
+  expect(radar.json().birthdays[0].full_name).toBe('DEV Person')
+  expect(state.calls.some(([sql]) => sql === 'SELECT public.api_get_people_radar() AS result')).toBe(true)
+  state.calls = []
+  const followup = await app.inject({ method: 'POST', url: `/api/dashboard/employment-reminders/${id}/contract-followup`,
+    headers: headers(), payload: { action: 'EXTENDED', note: 'DEV renewal', new_end_date: '2026-12-31' } })
+  expect(followup.statusCode).toBe(200)
+  expect(state.calls.some(([sql, values]) => sql.includes('public.record_contract_followup(') && values[0] === id && values[1] === 'EXTENDED')).toBe(true)
+  state.calls = []
+  const confirm = await app.inject({ method: 'POST', url: `/api/dashboard/employees/${id}/confirm-permanent`,
+    headers: headers(), payload: { assessment_id: id, note: null } })
+  expect(confirm.statusCode).toBe(200)
+  expect(state.calls.some(([sql, values]) => sql.includes('public.confirm_employee_permanent(') && values[0] === id)).toBe(true)
+  expect((await app.inject({ method: 'POST', url: `/api/dashboard/employment-reminders/${id}/contract-followup`,
+    headers: headers(), payload: { action: 'DELETE', note: 'bad', new_end_date: null } })).statusCode).toBe(400)
+})
+
+it('keeps the HCGA Employee report separate from the general directory', async () => {
+  expect((await app.inject({ url: '/api/employees/report?dimension=ptkp', headers: headers() })).statusCode).toBe(403)
+  state.viewer = { ...state.viewer, hcga: true }
+  state.result = { dimension: 'ptkp', groups: [{ label: 'TK/0', count: 1 }], total: 1, page: 1,
+    page_size: 50, items: [{ employee_no: 'DEV-001', ptkp_code: 'TK/0' }] }
+  const response = await app.inject({ url: '/api/employees/report?dimension=ptkp', headers: headers() })
+  expect(response.statusCode).toBe(200)
+  expect(response.json().items[0].ptkp_code).toBe('TK/0')
+  expect(state.calls.some(([sql,values]) => sql.includes('api_get_employee_dynamic_report(') && values[0] === 'ptkp')).toBe(true)
+  expect((await app.inject({ url: '/api/employees/report?dimension=salary', headers: headers() })).statusCode).toBe(400)
+})
+
+it('limits V17 leave balance and control card reports to HCGA', async () => {
+  expect((await app.inject({ url: '/api/leave/balances?year=2026', headers: headers() })).statusCode).toBe(403)
+  expect((await app.inject({ url: `/api/leave/employees/${id}/card?year=2026`, headers: headers() })).statusCode).toBe(403)
+  expect(state.calls.some(([sql]) => sql.includes('get_all_leave_balances(') || sql.includes('get_employee_leave_card('))).toBe(false)
+  state.viewer = { ...state.viewer, hcga: true }
+  state.result = [{ employee_id: id, available: 12 }]
+  const balances = await app.inject({ url: '/api/leave/balances?year=2026', headers: headers() })
+  expect(balances.statusCode).toBe(200)
+  expect(state.calls.some(([sql, values]) => sql.includes('get_all_leave_balances($1::integer)') && values[0] === 2026)).toBe(true)
+  state.result = { employee: { employee_id: id }, entries: [] }
+  const card = await app.inject({ url: `/api/leave/employees/${id}/card?year=2026`, headers: headers() })
+  expect(card.statusCode).toBe(200)
+  expect(state.calls.some(([sql, values]) => sql.includes('get_employee_leave_card(') && values[0] === id && values[1] === 2026)).toBe(true)
+  expect((await app.inject({ url: '/api/leave/balances', headers: headers() })).statusCode).toBe(400)
+  expect((await app.inject({ url: '/api/leave/employees/not-a-uuid/card?year=2026', headers: headers() })).statusCode).toBe(400)
 })
 
 it('returns only summary fields from the existing Director function', async () => {

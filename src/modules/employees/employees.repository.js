@@ -98,6 +98,21 @@ export async function createEmployee(client, input) {
   return rows[0].id
 }
 
+export async function createEmployeeLifecycle(client, input) {
+  const { rows } = await client.query(`SELECT public.api_create_employee_lifecycle(
+    $1::text,$2::text,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::date,$8::text,
+    $9::text,$10::date,$11::date,$12::date,$13::text,$14::text
+  ) AS id`, [input.employee_no,input.full_name,input.position_id,input.work_location_id,
+    input.employment_type_id,input.ptkp_code ?? null,input.join_date ?? null,input.work_email ?? null,
+    input.employment_relationship,input.probation_end ?? null,input.contract_start ?? null,
+    input.contract_end ?? null,input.contract_no ?? null,input.education_level ?? null])
+  return rows[0].id
+}
+
+export async function setEmployeeEducation(client, id, education) {
+  await client.query('SELECT public.api_set_employee_education($1::uuid,$2::text)', [id, education])
+}
+
 export async function updateEmployee(client, id, input) {
   await client.query(`SELECT public.api_update_employee_profile_nonfinancial(
     $1::uuid,$2::text,$3::uuid,$4::uuid,$5::uuid,

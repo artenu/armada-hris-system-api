@@ -1,6 +1,8 @@
 import { authenticate } from '../../middleware/authenticate.js'
+import { z } from 'zod'
+import { domainController } from '../../shared/domain.js'
 import { operationController } from './operations.controller.js'
-import { empty, scheduleSchema, summarySchema, rangeSchema, leaveSchema, correctionSchema, requestSchema, decisionSchema, cancelSchema } from './operations.schema.js'
+import { empty, idSchema, scheduleSchema, summarySchema, rangeSchema, leaveSchema, correctionSchema, requestSchema, decisionSchema, cancelSchema } from './operations.schema.js'
 export async function operationsRoutes(app) {
  const add = (method,url,descriptor,schema=empty,id=false) => app.route({ method,url,preHandler:authenticate,handler:operationController(descriptor,schema,id) })
  add('GET','/api/me/attendance/schedule',{ action:'schedule' },scheduleSchema)
@@ -18,4 +20,10 @@ export async function operationsRoutes(app) {
   }
  }
  add('POST','/api/me/leave/requests/:id/cancel',{ action:'cancel' },cancelSchema,true)
+ const reportYear = z.object({ year: z.coerce.number().int().min(1900).max(2100) }).strict()
+ app.get('/api/leave/balances', { preHandler:authenticate, handler:domainController({ access:'hcga', query:reportYear,
+   handler:async ({ client,query }) => (await client.query('SELECT public.get_all_leave_balances($1::integer) AS result',[query.year])).rows[0].result }) })
+ app.get('/api/leave/employees/:id/card', { preHandler:authenticate, handler:domainController({ access:'hcga',
+   params:idSchema, query:reportYear, handler:async ({ client,params,query }) =>
+     (await client.query('SELECT public.get_employee_leave_card($1::uuid,$2::integer) AS result',[params.id,query.year])).rows[0].result }) })
 }

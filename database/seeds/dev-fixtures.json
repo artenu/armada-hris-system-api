@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "logins": [
     {
       "username": "dev.employee",
@@ -477,6 +477,15 @@
         "tier": "core",
         "active": true
       }
+    ]
+  },
+  "employee_references": {
+    "public.ptkp_statuses": [
+      { "code": "TK/0", "description": "DEV Tidak Kawin 0", "ter_category": "A" },
+      { "code": "K/0", "description": "DEV Kawin 0", "ter_category": "A" },
+      { "code": "K/1", "description": "DEV Kawin 1", "ter_category": "B" },
+      { "code": "K/2", "description": "DEV Kawin 2", "ter_category": "B" },
+      { "code": "K/3", "description": "DEV Kawin 3", "ter_category": "C" }
     ]
   },
   "regions": {
