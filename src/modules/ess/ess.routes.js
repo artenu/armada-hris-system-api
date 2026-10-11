@@ -39,6 +39,7 @@ export function essRouteTable(storage = defaultStorage) {
     { method: 'PUT', url: '/api/me/preferred-name', access: 'member', body: z.object({ preferred_name: z.string().max(200) }).strict(),
       handler: async ({ client, body }) => ({ result: await call(client, 'SELECT public.api_set_my_preferred_name($1::text) AS result', [body.preferred_name]) }) },
     operation({ method: 'GET', url: '/api/me/birthdays-today', access: 'member', fn: 'get_employee_birthdays_today' }),
+    operation({ method: 'GET', url: '/api/me/attendance/periods', access: 'self', fn: 'get_my_attendance_periods' }),
     { method: 'GET', url: '/api/me/profile-photo-link', access: 'self', handler: async ({ client, request }) =>
       photoLink(storage, request, await call(client, 'SELECT public.api_my_profile_photo_path() AS result')) },
     { method: 'GET', url: '/api/employees/:id/photo-link', access: 'hcga', params: idParams, handler: async ({ client, params, request }) =>
