@@ -48,6 +48,13 @@ export const configColumns = {
   'public.assessment_policies': ['id', 'code', 'name', 'version_no', 'effective_from', 'status', 'component_weights', 'score_gates', 'recommendation_rules', 'discipline_rules', 'kpi_aggregation'],
   'public.assessment_questions': ['id', 'target_role', 'section', 'sort_order', 'question_text', 'tier', 'active']
 }
+// V17 profile address selectors: fixed, fictional DEV-only hierarchy.
+export const regionColumns = {
+  'public.indonesia_provinces': ['code', 'name', 'is_active'],
+  'public.indonesia_cities': ['code', 'province_code', 'name', 'is_active'],
+  'public.indonesia_districts': ['code', 'city_code', 'name', 'is_active'],
+  'public.indonesia_villages': ['code', 'district_code', 'name', 'postal_code', 'is_active']
+}
 // Fixture v5 (Phase 3) rows: the fictional Director login, account, employee and
 // role. It uses the real function_admin/DIRECTOR role recognized by is_director().
 const directorRowIds = fixture => {
@@ -195,8 +202,22 @@ export function validateTarget(config) {
   requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
 }
 export function validateFixture(fixture) {
-  requireCondition(fixture?.version === 5 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
-  requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['config', 'logins', 'operations', 'tables', 'version']), 'INVALID_FIXTURE')
+  requireCondition(fixture?.version === 6 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')
+  requireCondition(isDeepStrictEqual(Object.keys(fixture).sort(), ['config', 'logins', 'operations', 'regions', 'tables', 'version']), 'INVALID_FIXTURE')
+  requireCondition(isDeepStrictEqual(Object.keys(fixture.regions ?? {}).sort(), Object.keys(regionColumns).sort()), 'INVALID_FIXTURE_REGIONS')
+  for (const [table, keys] of Object.entries(regionColumns)) {
+    const rows = fixture.regions[table]
+    requireCondition(Array.isArray(rows) && rows.length === 1, 'INVALID_FIXTURE_REGIONS')
+    const row = rows[0]
+    requireCondition(isDeepStrictEqual(Object.keys(row).sort(), [...keys].sort()) &&
+      row.code.startsWith('DEV-') && row.name.startsWith('DEV Fictional ') && row.is_active === true &&
+      (table !== 'public.indonesia_villages' || row.postal_code === '00000'), 'INVALID_FIXTURE_REGIONS')
+  }
+  for (const [table, parentTable, parentField] of [
+    ['public.indonesia_cities', 'public.indonesia_provinces', 'province_code'],
+    ['public.indonesia_districts', 'public.indonesia_cities', 'city_code'],
+    ['public.indonesia_villages', 'public.indonesia_districts', 'district_code']
+  ]) requireCondition(fixture.regions[table][0][parentField] === fixture.regions[parentTable][0].code, 'BROKEN_REGION_LINK')
   requireCondition(isDeepStrictEqual(Object.keys(fixture.config ?? {}).sort(), Object.keys(configColumns).sort()), 'INVALID_FIXTURE_CONFIG')
   for (const [table, keys] of Object.entries(configColumns)) {
     for (const row of fixture.config[table]) requireCondition(isDeepStrictEqual(Object.keys(row).sort(), [...keys].sort()) && uuid.test(row.id), 'INVALID_FIXTURE_CONFIG')
@@ -342,6 +363,9 @@ async function inspectState(client, fixture) {
       if (table === 'public.attendance_geofences') { geofenceEmpty = actual.length === 0; geofenceMatches=sameRows(actual,expected) }
       else if (operationsTables.includes(table)) { operationsEmpty &&= actual.length===0; operationsMatch &&= sameRows(actual,expected) }
       else baseMatches &&= sameRows(actual, expected)
+    } else if (Object.hasOwn(regionColumns, table)) {
+      const result = await client.query('SELECT ' + regionColumns[table].map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
+      requireCondition(result.rows.length === 0 || sameRows(result.rows, fixture.regions[table]), 'NON_SYNTHETIC_REGION_DATA')
     } else if (table === 'auth.refresh_sessions') {
       const result = await client.query('SELECT EXISTS (SELECT 1 FROM auth.refresh_sessions WHERE NOT (user_id = ANY($1::uuid[]))) AS occupied', [knownUsers])
       requireCondition(!result.rows[0].occupied, 'NON_SYNTHETIC_DATA')
@@ -404,10 +428,30 @@ async function insertConfig(client, fixture) {
   }
   return inserted
 }
+async function insertRegions(client, fixture) {
+  let inserted = 0
+  for (const [table, keys] of Object.entries(regionColumns)) {
+    const existing = await client.query('SELECT ' + keys.map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
+    if (existing.rows.length) {
+      requireCondition(sameRows(existing.rows, fixture.regions[table]), 'NON_SYNTHETIC_REGION_DATA')
+      continue
+    }
+    for (const row of fixture.regions[table]) {
+      await client.query('INSERT INTO ' + quoteTable(table) + ' (' + keys.map(quoteIdentifier).join(',') +
+        ') VALUES (' + keys.map((_, index) => '$' + (index + 1)).join(',') + ')', keys.map(key => row[key]))
+      inserted++
+    }
+  }
+  for (const [table, keys] of Object.entries(regionColumns)) {
+    const actual = await client.query('SELECT ' + keys.map(quoteIdentifier).join(',') + ' FROM ' + quoteTable(table))
+    requireCondition(sameRows(actual.rows, fixture.regions[table]), 'POST_SEED_REGION_VERIFICATION_FAILED')
+  }
+  return inserted
+}
 
 // Callers supply a credential writer which must create its file exclusively.
 // No production module imports, database resets, schema edits, or password updates.
-export async function seedDevelopmentDatabase({ client, config, fixture, passwords, writeCredentials, appendCredentials, hashPassword = password => bcrypt.hash(password, PASSWORD_COST) }) {
+export async function seedDevelopmentDatabase({ client, config, fixture, passwords, writeCredentials, appendCredentials, regionsOnly = false, hashPassword = password => bcrypt.hash(password, PASSWORD_COST) }) {
   validateTarget(config)
   validateFixture(fixture)
   await assertIdentity(client)
@@ -418,12 +462,21 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
   try {
     await client.query('SELECT pg_advisory_xact_lock($1)', [731904621])
     await assertIdentity(client)
+    if (regionsOnly) {
+      const inserted = await insertRegions(client, fixture)
+      commitAttempted = true
+      await client.query('COMMIT')
+      committed = true
+      return { status: inserted ? 'regions-upgraded' : 'already-seeded' }
+    }
     const state = await inspectState(client, fixture)
     if (state === 'seeded') {
       const inserted = await insertConfig(client, fixture)
+      const regionsInserted = await insertRegions(client, fixture)
+      requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
       await client.query('COMMIT')
       committed = true
-      return { status: inserted ? 'config-upgraded' : 'already-seeded' }
+      return { status: regionsInserted ? 'regions-upgraded' : inserted ? 'config-upgraded' : 'already-seeded' }
     }
     if (['attendance-upgrade', 'operations-upgrade', 'phase2-upgrade', 'director-upgrade'].includes(state)) {
       // Upgrades never rehash or rotate existing passwords; only the new Director
@@ -447,6 +500,7 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
       for (const table of Object.keys(columns)) await insertRows(table, fixture.tables[table].filter(row => directorIds.has(rowId(row))))
       for (const row of fixture.operations.employees.filter(row => directorIds.has(row.id))) await client.query('UPDATE public.employees SET manager_id=$2,join_date=$3::date WHERE id=$1',[row.id,row.manager_id,row.join_date])
       await insertConfig(client, fixture)
+      await insertRegions(client, fixture)
       requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
       removeCredentials = await appendCredentials(passwords, [director])
       commitAttempted = true
@@ -472,6 +526,7 @@ export async function seedDevelopmentDatabase({ client, config, fixture, passwor
     }
     for (const row of fixture.operations.employees) await client.query('UPDATE public.employees SET manager_id=$2,join_date=$3::date WHERE id=$1',[row.id,row.manager_id,row.join_date])
     await insertConfig(client, fixture)
+    await insertRegions(client, fixture)
     requireCondition(await inspectState(client, fixture) === 'seeded', 'POST_SEED_VERIFICATION_FAILED')
     removeCredentials = await writeCredentials(passwords, fixture.logins)
     commitAttempted = true
@@ -530,7 +585,8 @@ export async function writeLocalCredentials(passwords, logins) {
 }
 
 async function main() {
-  requireCondition(process.argv.length === 2, 'NO_COMMAND_LINE_CREDENTIALS')
+  requireCondition(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--profile-regions'), 'NO_COMMAND_LINE_CREDENTIALS')
+  const regionsOnly = process.argv[2] === '--profile-regions'
   dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
   requireCondition(!process.env.DATABASE_URL, 'DATABASE_URL_NOT_SUPPORTED')
   const config = { nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' }
@@ -542,7 +598,8 @@ async function main() {
   const client = new pg.Client({ host: config.host, port: Number(config.port), database: config.database, user: config.user, password, connectionTimeoutMillis: 5000 })
   try {
     await client.connect()
-    const result = await seedDevelopmentDatabase({ client, config, fixture, passwords: generatePasswords(process.env), writeCredentials: writeLocalCredentials, appendCredentials: appendLocalCredentials })
+    const result = await seedDevelopmentDatabase({ client, config, fixture, regionsOnly,
+      ...(regionsOnly ? {} : { passwords: generatePasswords(process.env), writeCredentials: writeLocalCredentials, appendCredentials: appendLocalCredentials }) })
     console.log('DEV seed: ' + result.status + '. Target: localhost:5432/armada_ass_dev.')
     console.log('Usernames: ' + usernames.join(', ') + '. Local credential file: ' + credentialsPath)
   } finally { await client.end() }

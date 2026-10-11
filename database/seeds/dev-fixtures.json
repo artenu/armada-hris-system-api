@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "logins": [
     {
       "username": "dev.employee",
@@ -477,6 +477,20 @@
         "tier": "core",
         "active": true
       }
+    ]
+  },
+  "regions": {
+    "public.indonesia_provinces": [
+      { "code": "DEV-PROVINCE-01", "name": "DEV Fictional Province", "is_active": true }
+    ],
+    "public.indonesia_cities": [
+      { "code": "DEV-CITY-01", "province_code": "DEV-PROVINCE-01", "name": "DEV Fictional City", "is_active": true }
+    ],
+    "public.indonesia_districts": [
+      { "code": "DEV-DISTRICT-01", "city_code": "DEV-CITY-01", "name": "DEV Fictional District", "is_active": true }
+    ],
+    "public.indonesia_villages": [
+      { "code": "DEV-VILLAGE-01", "district_code": "DEV-DISTRICT-01", "name": "DEV Fictional Village", "postal_code": "00000", "is_active": true }
     ]
   },
   "operations": {

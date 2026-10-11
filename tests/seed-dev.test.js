@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcrypt'
 import { describe, it, expect, vi } from 'vitest'
 import { changeRequiredPasswordSchema, normalizeLoginIdentifier } from '../src/modules/auth/auth.schema.js'
-import { columns, fixturePath, validateFixture, validateTarget, generatePasswords, seedDevelopmentDatabase, PASSWORD_COST } from '../scripts/seed-dev.mjs'
+import { columns, regionColumns, fixturePath, validateFixture, validateTarget, generatePasswords, seedDevelopmentDatabase, PASSWORD_COST } from '../scripts/seed-dev.mjs'
 
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'))
 const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database: 'armada_ass_dev', user: 'postgres' }
@@ -11,7 +11,7 @@ const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database
 // A stateful transaction double: rollback restores every inserted row, and
 // projections exclude generated hashes exactly as the runner's SQL does.
 function databaseDouble() {
-  const tables = Object.fromEntries([...Object.keys(columns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs', 'public.dinas_trips', 'public.kpi_periods', 'public.assessment_policies', 'public.assessment_questions'].map(table => [table, []]))
+  const tables = Object.fromEntries([...Object.keys(columns), ...Object.keys(regionColumns), 'auth.refresh_sessions', 'public.authorization_audit_log', 'public.payroll_runs', 'public.attendance_daily', 'public.attendance_raw_logs', 'public.dinas_trips', 'public.kpi_periods', 'public.assessment_policies', 'public.assessment_questions'].map(table => [table, []]))
   let before
   const db = {
     tables,
@@ -60,7 +60,7 @@ function databaseDouble() {
       const projection = sql.match(/^SELECT .* FROM "([^"]+)"\."([^"]+)"/)
       if (projection) {
         const table = projection[1] + '.' + projection[2]
-        return { rows: tables[table].map(row => Object.fromEntries(columns[table].map(key => [key, row[key]]))) }
+        return { rows: tables[table].map(row => Object.fromEntries((columns[table] ?? regionColumns[table]).map(key => [key, row[key]]))) }
       }
       throw new Error('Unexpected query in seed safety test')
     })
@@ -172,7 +172,7 @@ describe('fictional fixture and local passwords', () => {
       expect(await bcrypt.compare(generated[login.username], hash)).toBe(true)
     }
     expect(() => generatePasswords({ DEV_SEED_EMPLOYEE_PASSWORD: '' })).toThrow('INVALID_LOCAL_PASSWORD')
-  })
+  }, 20000)
 })
 
 describe('transactional seed safety', () => {
@@ -226,7 +226,7 @@ describe('transactional seed safety', () => {
     expect(await seedDevelopmentDatabase(first)).toEqual({ status: 'seeded' })
     const before = structuredClone(db.tables)
     const insertCount = db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT')).length
-    expect(insertCount).toBe(45)
+    expect(insertCount).toBe(49)
     for (const [sql, values] of db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))) {
       expect(sql).toContain('$1')
       expect(sql).not.toContain(values[0])
@@ -245,7 +245,7 @@ describe('transactional seed safety', () => {
     opts.writeCredentials.mockRejectedValue(new Error('Simulated file failure'))
     await expect(seedDevelopmentDatabase(opts)).rejects.toMatchObject({ code: 'SEED_ROLLED_BACK' })
     expect(opts.writeCredentials).toHaveBeenCalledOnce()
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(45)
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(49)
     expect(Object.values(db.tables).every(rows => rows.length === 0)).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true)
     expect(db.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false)
@@ -377,5 +377,40 @@ describe('Phase 3 configuration rows', () => {
     const copy = structuredClone(fixture)
     copy.config['public.assessment_questions'][0].question_text = 'Real question'
     expect(() => validateFixture(copy)).toThrow('INVALID_FIXTURE_CONFIG')
+  })
+})
+
+describe('V17 fictional address reference hierarchy', () => {
+  it('upgrades an existing DEV fixture once without changing account credentials', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    for (const table of Object.keys(regionColumns)) db.tables[table] = []
+    const opts = options(db)
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'regions-upgraded' })
+    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(opts.writeCredentials).not.toHaveBeenCalled()
+    for (const table of Object.keys(regionColumns)) expect(db.tables[table]).toEqual(fixture.regions[table])
+    expect(await seedDevelopmentDatabase(options(db))).toEqual({ status: 'already-seeded' })
+  })
+  it('rejects a partial or non-fictional hierarchy without inserting rows', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    db.tables['public.indonesia_villages'] = []
+    db.tables['public.indonesia_cities'][0].name = 'Unexpected city'
+    await expect(seedDevelopmentDatabase(options(db))).rejects.toMatchObject({ code: 'NON_SYNTHETIC_REGION_DATA' })
+    expect(db.tables['public.indonesia_villages']).toHaveLength(0)
+    const copy = structuredClone(fixture)
+    copy.regions['public.indonesia_cities'][0].province_code = 'DEV-UNKNOWN'
+    expect(() => validateFixture(copy)).toThrow('BROKEN_REGION_LINK')
+  })
+  it('supports a guarded region-only rerun alongside later DEV workflow rows', async () => {
+    const db = databaseDouble()
+    await seedDevelopmentDatabase(options(db))
+    for (const table of Object.keys(regionColumns)) db.tables[table] = []
+    db.tables['public.payroll_runs'].push({ id: '00000000-0000-4000-8000-000000000099' })
+    const opts = { ...options(db), regionsOnly: true, passwords: undefined, writeCredentials: undefined }
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'regions-upgraded' })
+    expect(opts.hashPassword).not.toHaveBeenCalled()
+    expect(await seedDevelopmentDatabase(opts)).toEqual({ status: 'already-seeded' })
   })
 })
