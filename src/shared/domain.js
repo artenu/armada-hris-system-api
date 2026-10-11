@@ -17,6 +17,8 @@ const ACCESS = {
   hcga: viewer => viewer.hcga,
   view: viewer => viewer.hcga || viewer.director,
   director: viewer => viewer.director || viewer.super_admin,
+  // V17 "Akun" and "Organisasi" master screens are Super Admin only.
+  superAdmin: viewer => viewer.super_admin,
   // Legacy fleet_is_editor() (HCGA or FULL fleet grant) / fleet_can_view() (+ director).
   fleetEdit: viewer => viewer.fleet_editor,
   fleetView: viewer => viewer.fleet_view

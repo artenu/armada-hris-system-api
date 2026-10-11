@@ -23,6 +23,7 @@ import { assessmentRoutes } from './modules/assessment/assessment.routes.js'
 import { payrollRoutes } from './modules/payroll/payroll.routes.js'
 import { depositRoutes } from './modules/deposits/deposits.routes.js'
 import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js'
+import { accountRoutes } from './modules/accounts/accounts.routes.js'
 import { storageRoutes } from './storage/storage.routes.js'
 import { pool } from './database/pool.js'
 import { env } from './config/env.js'
@@ -73,6 +74,7 @@ export function buildApp() {
   app.register(payrollRoutes)
   app.register(depositRoutes)
   app.register(dashboardRoutes)
+  app.register(accountRoutes)
   app.register(storageRoutes)
 
   app.addHook('onClose', async () => {
