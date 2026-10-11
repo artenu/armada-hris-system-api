@@ -47,13 +47,13 @@ it('maps account actions to fixed V17 functions with explicit enum casts', async
   expect((await send('PUT', `/api/accounts/${id}/role`, { role: 'director' })).statusCode).toBe(200)
   expect((await send('PUT', `/api/accounts/${id}/role`, { role: 'employee' })).statusCode).toBe(200)
   expect((await send('PUT', `/api/accounts/${id}/status`, { status: 'suspended' })).statusCode).toBe(200)
-  expect((await send('POST', `/api/accounts/${id}/employee-link`, { employee_id: id })).statusCode).toBe(200)
+  expect((await send('POST', `/api/accounts/${id}/employee-link`, { employee_id: id, confirm_identity: false })).statusCode).toBe(200)
   expect((await send('PUT', `/api/accounts/${id}/email`, { new_email: 'baru@example.test' })).statusCode).toBe(200)
   expect((await send('PUT', `/api/accounts/employees/${id}/fingerprint`, { fingerprint_no: '17' })).statusCode).toBe(200)
   expect((await send('POST', `/api/accounts/employees/${id}/temporary-password`)).statusCode).toBe(200)
   const calls = business()
   expect(calls.map(([sql]) => /public\.([a-z_]+)\(/.exec(sql)[1])).toEqual(['api_create_employee_account', 'set_user_access_role',
-    'set_user_access_role', 'set_account_status', 'link_account_to_employee', 'admin_set_account_email', 'set_master_fingerprint_no', 'admin_set_employee_password'])
+    'set_user_access_role', 'set_account_status', 'api_link_account_to_employee', 'api_change_login_email', 'set_master_fingerprint_no', 'admin_set_employee_password'])
   expect(calls[1][1]).toEqual([id, 'function_admin', 'DIRECTOR'])
   expect(calls[2][1]).toEqual([id, 'employee', null])
   expect(calls[3][0]).toContain('$2::public.account_status')
@@ -69,4 +69,20 @@ it('rejects invalid account payloads, including super_admin escalation', async (
   expect((await send('PUT', `/api/accounts/employees/${id}/fingerprint`, { fingerprint_no: ' ' })).statusCode).toBe(400)
   expect((await send('POST', `/api/accounts/employees/${id}/temporary-password`, { new_password: 'Chosen123' })).statusCode).toBe(400)
   expect(business()).toEqual([])
+})
+
+it('requires explicit identity confirmation and a valid login email', async () => {
+  state.viewer = { ...state.viewer, super_admin: true }
+  expect((await send('POST', `/api/accounts/${id}/employee-link`, { employee_id: id })).statusCode).toBe(400)
+  expect((await send('POST', `/api/accounts/${id}/employee-link`, { employee_id: id, confirm_identity: 'yes' })).statusCode).toBe(400)
+  for (const new_email of ['not-an-email', 'a@b', ' ', 'x'.repeat(250) + '@e.co']) expect((await send('PUT', `/api/accounts/${id}/email`, { new_email })).statusCode).toBe(400)
+  expect(business()).toEqual([])
+  expect((await send('POST', `/api/accounts/${id}/employee-link`, { employee_id: id, confirm_identity: true })).statusCode).toBe(200)
+  expect(business()[0][1]).toEqual([id, id, true])
+})
+
+it('never links or activates accounts during login', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs')
+  for (const file of readdirSync('src/modules/auth')) expect(readFileSync(`src/modules/auth/${file}`, 'utf8')).not.toMatch(/claim_employee_account|link_account_to_employee/)
+  expect(readFileSync('database/migrations/031_account_identity_presence.sql', 'utf8')).toMatch(/REVOKE ALL ON FUNCTION public\.claim_employee_account\(\) FROM PUBLIC, armada_app_dev/)
 })

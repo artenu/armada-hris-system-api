@@ -44,7 +44,10 @@ export function essRouteTable(storage = defaultStorage) {
       photoLink(storage, request, await call(client, 'SELECT public.api_my_profile_photo_path() AS result')) },
     { method: 'GET', url: '/api/employees/:id/photo-link', access: 'hcga', params: idParams, handler: async ({ client, params, request }) =>
       photoLink(storage, request, await call(client, 'SELECT public.api_employee_photo_path($1::uuid) AS result', [params.id])) },
-    operation({ method: 'GET', url: '/api/me/chat/coworkers', access: 'self', fn: 'get_my_chat_coworkers' }),
+    // Coworkers with last activity and a 2-minute online flag (migration 031).
+    operation({ method: 'GET', url: '/api/me/chat/coworkers', access: 'self', fn: 'api_my_chat_coworkers' }),
+    // Authenticated heartbeat; the SQL writes at most once per 30 s.
+    operation({ method: 'POST', url: '/api/me/presence', access: 'member', fn: 'api_touch_presence' }),
     // V17 loadChatMessages() read the thread and then marked it read.
     { method: 'GET', url: '/api/me/chat/:id/messages', access: 'self', params: peerParams, handler: async ({ client, params }) => {
       const messages = await call(client, 'SELECT public.get_my_chat_messages($1::uuid) AS result', [params.id])

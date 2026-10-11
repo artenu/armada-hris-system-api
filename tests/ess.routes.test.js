@@ -81,3 +81,11 @@ it('returns an empty photo link when no photo object exists', async () => {
   state.existing = [`${id}/profile.png`]
   expect((await send('GET', '/api/me/profile-photo-link')).json().url).toContain('/api/files/profile.png?token=')
 })
+
+it('records presence through the heartbeat and lists coworkers with last activity', async () => {
+  expect((await app.inject({ method: 'POST', url: '/api/me/presence' })).statusCode).toBe(401)
+  expect((await send('POST', '/api/me/presence')).statusCode).toBe(200)
+  state.result = [{ employee_id: id, last_seen_at: '2026-10-11T10:00:00Z', online: true }]
+  expect((await send('GET', '/api/me/chat/coworkers')).json().result[0].online).toBe(true)
+  expect(business().map(([sql]) => /public\.([a-z_]+)\(/.exec(sql)[1])).toEqual(['api_touch_presence', 'api_my_chat_coworkers'])
+})
