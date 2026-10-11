@@ -8,6 +8,7 @@ import { healthRoutes } from './modules/health/health.routes.js'
 import { authRoutes } from './modules/auth/auth.routes.js'
 import { profileRoutes } from './modules/profile/profile.routes.js'
 import { employeeRoutes } from './modules/employees/employees.routes.js'
+import { employeeProfileRoutes } from './modules/employees/employeeProfile.routes.js'
 import { attendanceRoutes } from './modules/attendance/attendance.routes.js'
 import { attendanceAdminRoutes } from './modules/attendance/attendanceAdmin.routes.js'
 import { operationsRoutes } from './modules/operations/operations.routes.js'
@@ -62,6 +63,7 @@ export function buildApp() {
   app.register(authRoutes)
   app.register(profileRoutes)
   app.register(employeeRoutes)
+  app.register(employeeProfileRoutes)
   app.register(attendanceRoutes)
   app.register(attendanceAdminRoutes)
   app.register(operationsRoutes)

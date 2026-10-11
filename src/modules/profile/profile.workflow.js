@@ -5,7 +5,7 @@ import { profileDraft, profileReview, regionQuery } from './profile.schema.js'
 const id = z.object({ id: z.uuid() }).strict()
 const read = async client => (await client.query('SELECT public.api_get_my_profile_edit() AS result')).rows[0]?.result
 
-const regions = {
+export const regions = {
   provinces: 'SELECT code, name FROM public.indonesia_provinces WHERE is_active = true ORDER BY name',
   cities: 'SELECT code, name FROM public.indonesia_cities WHERE is_active = true AND province_code = $1 ORDER BY name',
   districts: 'SELECT code, name FROM public.indonesia_districts WHERE is_active = true AND city_code = $1 ORDER BY name',

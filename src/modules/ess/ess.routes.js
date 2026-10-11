@@ -18,7 +18,8 @@ const peerParams = z.object({ id: z.uuid() }).strict()
 const call = async (client, sql, values = []) => (await client.query(sql, values)).rows[0]?.result ?? null
 
 async function photoLink(storage, request, path) {
-  if (!path || !(await storage.exists(PHOTO_BUCKET, path))) throw new LoginError(404, 'NOT_FOUND')
+  // No photo, or a historical object not yet migrated (Phase 5): a normal empty state, not an error.
+  if (!path || !(await storage.exists(PHOTO_BUCKET, path))) return { url: null }
   const extension = path.split('.').pop()
   return signedFileUrl(request, { bucket: PHOTO_BUCKET, path, fileName: 'profile.' + extension,
     contentType: Object.keys(photoTypes).find(type => photoTypes[type] === extension), ttlSeconds: 3600 })

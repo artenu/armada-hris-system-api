@@ -74,3 +74,10 @@ it('replaces the profile photo at the V17 path and keeps the previous file until
   expect((await upload('image/gif', 'foto.gif')).statusCode).toBe(400)
   expect((await upload('image/png', 'foto.png', Buffer.alloc(2 * 1024 * 1024 + 1))).statusCode).toBe(413)
 })
+
+it('returns an empty photo link when no photo object exists', async () => {
+  state.result = `${id}/profile.png`
+  expect((await send('GET', '/api/me/profile-photo-link')).json()).toEqual({ url: null })
+  state.existing = [`${id}/profile.png`]
+  expect((await send('GET', '/api/me/profile-photo-link')).json().url).toContain('/api/files/profile.png?token=')
+})
