@@ -9,6 +9,7 @@ import { authRoutes } from './modules/auth/auth.routes.js'
 import { profileRoutes } from './modules/profile/profile.routes.js'
 import { employeeRoutes } from './modules/employees/employees.routes.js'
 import { attendanceRoutes } from './modules/attendance/attendance.routes.js'
+import { attendanceAdminRoutes } from './modules/attendance/attendanceAdmin.routes.js'
 import { operationsRoutes } from './modules/operations/operations.routes.js'
 import { recruitmentRoutes } from './modules/recruitment/recruitment.routes.js'
 import { hcgaRoutes } from './modules/hcga/hcga.routes.js'
@@ -58,6 +59,7 @@ export function buildApp() {
   app.register(profileRoutes)
   app.register(employeeRoutes)
   app.register(attendanceRoutes)
+  app.register(attendanceAdminRoutes)
   app.register(operationsRoutes)
   app.register(recruitmentRoutes)
   app.register(hcgaRoutes)
