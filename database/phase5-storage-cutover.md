@@ -1,38 +1,45 @@
 # Phase 5 storage and cutover runbook
 
-Status: **preparation only**. No production or NAS cutover has been executed.
+Status: **local DEV historical copy complete** (2026-10-12). No production or NAS
+cutover has been executed.
 
 ## Inventory and integrity
 
-The V17.37 client uses seven storage buckets: `employee-photos`,
+The V17.37 client uses seven application storage buckets: `employee-photos`,
 `announcement-files`, `payroll-accountability-files`, `training-materials`,
 `dinas-files`, `fleet-asset-docs`, and `office-vehicle-photos`. The standalone
-provider preserves these logical bucket/path keys. The local PostgreSQL DEV
-database has no `storage.objects` table. After Phase 1–3 synthetic regression
-runs, the mapped business tables contain 53 distinct nonempty file references.
-This is a DEV reference count, **not**
-a verified source-object count.
+provider preserves these logical bucket/path keys. The backup also contains
+`employee-avatars` (one object) and an empty `fleet-inspection-photos` bucket;
+these keys are accepted by the provider, without adding new business routes.
+The local PostgreSQL DEV database has no `storage.objects` table. Its mapped
+business tables contain 53 distinct nonempty file references, all backed by
+existing local DEV files. None refers to the 162 historical backup objects.
 
-The historical file backup/manifest is not present under the ASS workspace or
-the nearby local project directories inspected during Phase 5. Its location is
-required before real objects can be copied and checked. Do not fetch from
-Supabase production as a substitute.
+The immutable historical backup is `C:\ArmadaSystem\ASS\db`; the object root is
+`db/storage/objects`. `backup_checksums.csv` covers four backup archives, not
+the object files. `scripts/audit-phase5-backup.mjs` compares the checksummed
+storage metadata, source manifest, physical file sizes and MD5 eTags, and
+generates per-object SHA-256 hashes. See `phase5-file-integrity.md`.
 
-Run from `armada-single-system-be` with a local backup root containing bucket
-directories:
+Run from `armada-single-system-be` after the local DEV database is healthy:
 
 ```text
-node scripts/migrate-storage-dev.mjs --source <absolute-local-backup-root>
-node scripts/migrate-storage-dev.mjs --source <absolute-local-backup-root> --apply
-node scripts/migrate-storage-dev.mjs --source <absolute-local-backup-root> --apply
+node scripts/audit-phase5-backup.mjs --backup C:\ArmadaSystem\ASS\db
+node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\objects
+node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\objects --apply
+node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\objects --apply
+node scripts/verify-phase5-historical-dev.mjs
 ```
 
 The first pass inventories without copying; the second copies and checks size
 and SHA-256; the third must report verified files without new copies. The
-private per-object report is `database/private/storage-migration-report.json`
-and must never be committed. It lists unmatched DB references, unreferenced
+private per-object reports are `database/private/phase5-backup-inventory.json`
+and `database/private/storage-migration-report.json`; they must never be
+committed. The reports list unmatched DB references, unreferenced
 backup objects, duplicate/conflicting destinations, invalid references,
-unsupported types, and failures. Review every count and resolve exceptions
+unsupported types, and failures. The 2026-10-12 DEV run copied and verified
+162 objects; the second apply verified 162 without copying. The seven unlisted
+`Thumbs.db` files were skipped. Review every count and resolve exceptions
 before cutover. Retain the original backup. File references in PostgreSQL are
 not mass-rewritten; the Node route translates the retained logical key to an
 authorized short-lived link.
@@ -66,8 +73,9 @@ their Phase 2/3 authorization rules. Payroll accountability files are limited
 to HCGA administration and HCGA/Director viewing; employees cannot access
 another report through an attachment ID. Uploads use domain routes, size/type
 limits and safe generated object paths. The frontend receives no filesystem or
-SMB path. Employee photos and announcement files still have legacy-only UI
-flows; standalone implementation and browser UAT for those flows remain open.
+SMB path. The standalone photo and announcement routes are implemented, but
+historical business metadata is absent from the current DEV database, so
+authorized historical UI links and browser UAT remain open.
 
 ## Cutover sequence (not executed)
 
