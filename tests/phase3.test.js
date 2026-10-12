@@ -181,3 +181,14 @@ describe('migration 009', () => {
     expect(grants).not.toContain('public.list_fleet_mechanics(),')
   })
 })
+
+describe('migration 032', () => {
+  const sql = readFileSync(new URL('../database/migrations/032_fleet_document_link_soft_delete.sql', import.meta.url), 'utf8')
+  it('is guarded and stops resolving links for soft-deleted fleet documents without changing grants', () => {
+    expect(sql).toMatch(/current_database\(\) <> 'armada_ass_dev' OR current_user <> 'postgres'/)
+    expect(sql).toMatch(/CREATE OR REPLACE FUNCTION public\.p3_fleet_document_file\(p_id uuid\)/)
+    expect(sql).toMatch(/d\.file_path IS NOT NULL AND d\.deleted_at IS NULL/)
+    expect(sql).toMatch(/IF NOT public\.fleet_can_view\(\) THEN RAISE EXCEPTION 'Akses ditolak'/)
+    expect(sql).not.toMatch(/GRANT|REVOKE|DROP|DELETE FROM|ALTER TABLE/i)
+  })
+})
