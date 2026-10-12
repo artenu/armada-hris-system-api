@@ -10,7 +10,7 @@ import { env } from '../config/env.js'
 export const BUCKETS = new Set([
   'training-materials', 'dinas-files', 'fleet-asset-docs',
   'office-vehicle-photos', 'employee-photos', 'announcement-files',
-  'payroll-accountability-files'
+  'payroll-accountability-files', 'employee-avatars', 'fleet-inspection-photos'
 ])
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 

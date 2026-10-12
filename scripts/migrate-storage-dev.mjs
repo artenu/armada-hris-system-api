@@ -42,6 +42,23 @@ async function walk(path, parts = []) {
   }
   return result
 }
+async function sourceInventory() {
+  const scanned = await walk(source)
+  let bytes
+  try { bytes = await readFile(join(dirname(source), 'storage_files_source.txt')) }
+  catch (error) { if (error?.code === 'ENOENT') return { scanned, ignored: [] }; throw error }
+  const content = bytes[0] === 0xff && bytes[1] === 0xfe
+    ? bytes.subarray(2).toString('utf16le') : bytes.toString('utf8')
+  const paths = content.split(/\r?\n/).map(x => x.trim().replaceAll('\\', '/')).filter(Boolean)
+  assert.equal(new Set(paths).size, paths.length, 'Duplicate source manifest path')
+  const listed = new Set(paths)
+  const actual = new Set(scanned.map(x => x.path))
+  assert.ok(paths.every(x => actual.has(x)), 'Source manifest contains missing objects')
+  const ignored = scanned.filter(x => !listed.has(x.path))
+  assert.ok(ignored.every(x => !x.error && x.path.split('/').at(-1).toLowerCase() === 'thumbs.db'),
+    'Source contains unexpected unlisted objects')
+  return { scanned: scanned.filter(x => listed.has(x.path)), ignored: ignored.map(x => x.path) }
+}
 function key(bucket, path) { return `${bucket}/${path}` }
 function reference(bucket, value, record, map) {
   if (typeof value !== 'string' || !value.trim()) return
@@ -89,7 +106,7 @@ try {
   assert.equal(identity.db, 'armada_ass_dev'); assert.equal(identity.usr, 'postgres')
   assert.ok(['127.0.0.1', '::1'].includes(identity.host?.split('/')[0]))
   const refs = await databaseReferences()
-  const scanned = await walk(source)
+  const { scanned, ignored } = await sourceInventory()
   const seen = new Set(), entries = [], sourceKeys = new Set()
   let duplicates = 0, failed = 0, verified = 0, copied = 0, planned = 0, unsupported = 0
   for (const item of scanned) {
@@ -102,7 +119,7 @@ try {
       if (item.error) throw new Error(item.error)
       if (!BUCKETS.has(bucket)) { status = 'unsupported_bucket'; unsupported++; continue }
       assertObjectPath(bucket, path)
-      if (!new Set(['.pdf','.jpg','.jpeg','.png','.webp','.gif','.bmp','.doc','.docx','.xls','.xlsx','.txt','.csv','.mp4','.mov','.heic']).has(extname(path).toLowerCase())) {
+      if (!new Set(['.pdf','.jpg','.jpeg','.png','.webp','.gif','.bmp','.doc','.docx','.ppt','.pptx','.xls','.xlsx','.txt','.csv','.mp4','.mov','.heic']).has(extname(path).toLowerCase())) {
         status = 'unsupported_type'; unsupported++; continue
       }
       if (seen.has(folded)) { status = 'duplicate_path'; duplicates++; continue }
@@ -129,15 +146,25 @@ try {
       size: sourceSize, extension: extname(path).toLowerCase(), records: refs.files.get(relativeKey) || [],
       status, sha256, reason: item.reason || null }) }
   }
-  const missing = [...refs.files.entries()].filter(([id]) => !sourceKeys.has(id)).map(([id, records]) => ({ key: id, records }))
+  const missing = []
+  for (const [id, records] of refs.files.entries()) {
+    if (sourceKeys.has(id)) continue
+    const target = join(destination, ...id.split('/'))
+    let inDevStorage = false
+    try { inDevStorage = (await stat(target)).isFile() } catch (error) { if (error?.code !== 'ENOENT') throw error }
+    missing.push({ key: id, records, in_dev_storage: inDevStorage })
+  }
   const orphan = entries.filter(item => item.status !== 'unsupported_bucket' && item.records.length === 0).map(item => key(item.bucket, item.original_path))
   report = { generated_at: new Date().toISOString(), mode: apply ? 'apply' : 'dry-run',
-    source_count: scanned.length, copied, verified, planned, missing_count: missing.length,
+    source_count: scanned.length, ignored_unlisted: ignored, copied, verified, planned, missing_count: missing.length,
+    existing_dev_reference_count: missing.filter(x => x.in_dev_storage).length,
+    unresolved_reference_count: missing.filter(x => !x.in_dev_storage).length,
     orphan_count: orphan.length, duplicate_conflict_count: duplicates, unsupported_count: unsupported,
     failed_count: failed, invalid_reference_count: refs.invalid.length, entries, missing, orphan, invalid_references: refs.invalid }
   const reportPath = join(root, 'database/private/storage-migration-report.json')
   await writeFile(reportPath, JSON.stringify(report, null, 2), { flag: 'w' })
   console.log(JSON.stringify({ mode: report.mode, source_count: report.source_count, copied, verified, planned,
-    missing: report.missing_count, orphan: report.orphan_count, duplicate_conflict: duplicates,
+    missing: report.missing_count, existing_dev_references: report.existing_dev_reference_count,
+    unresolved_references: report.unresolved_reference_count, orphan: report.orphan_count, duplicate_conflict: duplicates,
     unsupported, failed, invalid_references: refs.invalid.length }))
 } finally { await db.end().catch(() => {}) }
