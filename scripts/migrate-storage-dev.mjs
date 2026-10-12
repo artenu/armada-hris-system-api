@@ -69,11 +69,17 @@ function reference(bucket, value, record, map) {
   if (!map.files.has(id)) map.files.set(id, [])
   map.files.get(id).push(record)
 }
+function jsonFilePaths(value) {
+  if (Array.isArray(value)) return value.flatMap(jsonFilePaths)
+  if (value && typeof value === 'object') return Object.values(value).flatMap(jsonFilePaths)
+  if (typeof value !== 'string') return []
+  return /\/.+\.[A-Za-z0-9]{2,5}$/.test(value.trim()) ? [value] : []
+}
 async function databaseReferences() {
   const map = { files: new Map(), invalid: [] }
   const specs = [
     ['employee-photos', 'employees', 'profile_photo_path'],
-    ['employee-photos', 'app_users', 'avatar_path', 'user_id'],
+    ['employee-avatars', 'app_users', 'avatar_path', 'user_id'],
     ['announcement-files', 'announcements', 'attachment_path'],
     ['payroll-accountability-files', 'payroll_accountability_attachments', 'file_path'],
     ['training-materials', 'training_materials', 'file_path'],
@@ -89,11 +95,13 @@ async function databaseReferences() {
   for (const [bucket, table, column] of [
     ['dinas-files', 'dinas_reports', 'documentation_photos'],
     ['office-vehicle-photos', 'office_vehicle_usages', 'body_photos_start'],
-    ['office-vehicle-photos', 'office_vehicle_usages', 'body_photos_end']
+    ['office-vehicle-photos', 'office_vehicle_usages', 'body_photos_end'],
+    ['office-vehicle-photos', 'office_vehicle_usages', 'checklist_start'],
+    ['office-vehicle-photos', 'office_vehicle_usages', 'checklist_end']
   ]) {
     const rows = (await db.query(`SELECT id::text, ${column} AS paths FROM public.${table} WHERE ${column} IS NOT NULL`)).rows
-    for (const row of rows) for (const value of Array.isArray(row.paths) ? row.paths : []) {
-      reference(bucket, typeof value === 'string' ? value : value?.path, `${table}:${row.id}`, map)
+    for (const row of rows) for (const value of jsonFilePaths(row.paths)) {
+      reference(bucket, value, `${table}:${row.id}`, map)
     }
   }
   return map
