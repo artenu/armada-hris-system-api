@@ -1,7 +1,8 @@
 # Phase 5 historical file integrity — local DEV, 2026-10-12
 
-**Status:** all 162 historical objects have been copied to local DEV storage and
-verified. This is not a production or NAS cutover. The immutable source is
+**Status:** local historical object integrity and isolated DEV application
+read paths are verified. Formal Phase 5 sign-off remains conditional on the
+exceptions below; this is not a production or NAS cutover. The immutable source is
 `C:\ArmadaSystem\ASS\db`; detailed object paths and hashes are retained only in
 ignored `database/private/phase5-backup-inventory.json` and
 `database/private/storage-migration-report.json`.
@@ -35,15 +36,47 @@ from both manifest and metadata and were excluded from migration.
 | `fleet-inspection-photos` | 0 | 0 |
 | **Total** | **162** | **57,931,185** |
 
-## DEV reconciliation and migration
+## Business-record reconciliation
 
-`armada_ass_dev` was verified by `current_database()` before migration.
-The existing migration script found 53 distinct mapped file references in DEV:
-17 fleet documents, 31 office-vehicle photos, and 5 trip files. None is in the
-historical source, but **all 53 already exist in local DEV storage**. Thus there
-are zero unresolved DEV file references. The 162 historical objects are
-unreferenced by current DEV business rows; they are not source-backup orphans,
-because all 162 are present in the checksummed storage metadata archive.
+The original `public_full.backup` was restored into the separate local
+`armada_ass_phase5_dev` database after verifying `current_database()`. Its
+172 public table row counts match `source_table_counts.csv` exactly (101,962
+rows). The 30 historical `app_users` and 34 roles retain their UUIDs. The
+application-owned `auth.users` compatibility table has 30 rows with **new
+random hashes**, not copied legacy passwords. Three temporary browser test
+credentials are kept in ignored `database/private/`.
+
+`reconcile-phase5-business-backup.mjs` read the backup archive without
+changing it. It found 173 path occurrences across active business fields and
+employee change history, resolving to 141 distinct objects. Every reference
+matches a physical backup object. The 32 extra audit-history occurrences add
+one unique former employee photo to the 140 distinct active-field objects.
+
+| Bucket | Objects | Reference occurrences | Unreferenced objects |
+| --- | ---: | ---: | ---: |
+| `employee-photos` | 18 | 47 | 2 |
+| `employee-avatars` | 1 | 1 | 0 |
+| `office-vehicle-photos` | 62 | 44 | 19 |
+| `training-materials` | 3 | 3 | 0 |
+| `payroll-accountability-files` | 78 | 78 | 0 |
+| **Total** | **162** | **173** | **21** |
+
+The 21 unreferenced objects have no matching path anywhere in the full public
+data dump: 2 employee photos and 19 office vehicle photos. They remain in the
+backup and local DEV storage. Their business provenance needs owner review;
+they are **not** checksum failures. Detailed record IDs, paths and per-object
+SHA-256 values are in ignored `database/private/phase5-business-reconciliation.json`.
+
+## DEV migration and application checks
+
+The original `armada_ass_dev` was checked by `current_database()` and preserved.
+After nested checklist photo references were included, it has 188 distinct
+later DEV file references. None occurs in the older backup, but all 188 exist
+in local DEV storage. Thus its unresolved reference count is zero. All 162
+historical objects are unreferenced by **that current DEV dataset**; they are
+linked correctly in the isolated historical dataset. The migration script's
+`missing:188` counter means absent from the historical source, not absent from
+local DEV storage.
 
 | Check | Result |
 | --- | ---: |
@@ -53,32 +86,41 @@ because all 162 are present in the checksummed storage metadata archive.
 | Copy failures, conflicts, unsupported objects | 0 / 0 / 0 |
 | Source manifest missing / unlisted non-`Thumbs.db` | 0 / 0 |
 | Metadata size / MD5 mismatches | 0 / 0 |
-| DEV references absent from source / absent from DEV storage | 53 / 0 |
-| Historical objects without a current DEV business reference | 162 |
+| Current DEV references absent from source / absent from DEV storage | 188 / 0 |
+| Isolated historical references matched / missing | 173 / 0 |
+| Historical objects without a public-backup reference | 21 |
 
-The 53 current DEV references come from later synthetic workflows, so their
-absence from the earlier historical backup is expected. The historical public
-business records were not imported into `armada_ass_dev`; copying binaries does
-not create their attachment rows or authorization context. The ten
-`BLOCKED_STORAGE` matrix rows remain open until those references are restored
-through a reviewed data plan and exercised through their business screens.
+`verify-phase5-isolated-dev.mjs` passed 88 checks: historical employee and
+vehicle photos, training material as HCGA and employee, payroll preview and
+Director download, all 78 historical payroll attachment links, anonymous and
+employee denial, unsigned-link error, and SHA-256 matching on sampled bytes.
+Earlier local DEV tests passed 18 synthetic storage checks, 10 signed historical
+file byte checks and 3 error checks. The new checks obtain links from restored
+business rows and server authorization, not from direct test signing.
 
-## Application and NAS checks
+Desktop Edge with Supabase hosts blocked showed a historical employee photo on
+the dashboard, opened a historical payroll attachment from its report, and
+opened a historical training PPTX via its UI button. Browser-fetched bytes
+matched the backup SHA-256 in all three cases; zero Supabase requests and zero
+runtime exceptions were observed. The payroll UI now consumes the direct
+link response and resets its attachment panel when the payroll run changes.
+Local training PPTX now opens the signed
+local file directly, because Office Online cannot retrieve `localhost`.
+The remaining eight `BLOCKED_STORAGE` matrix actions need individual UI or
+fixture evidence. The historical avatar is mapped, but no business-facing
+avatar preview route was exercised.
 
-`verify-phase5-dev.mjs`: 18 checks passed, including HCGA/Director authorization,
-employee denial, signed download, invalid input, expiry, cross-report denial,
-and deletion of a temporary synthetic attachment. The script restores its own
-test state. `verify-phase5-historical-dev.mjs`: 10 byte-level preview/download
-checks across the five populated buckets and 3 missing/unsigned/expired-link
-checks passed. The latter signs test links directly, so it proves the copied
-bytes and file route but **not** historical business-record authorization.
-Actual historical UI preview awaits the missing DEV business metadata.
+Focused backend tests: 28/28. Final regression: backend 302/302, frontend
+67/67, Vinext build and cPanel standalone build passed. The cPanel build
+reported only its existing large-chunk advisory.
 
-Focused provider/route tests passed (56 tests). Final regression passed:
-backend 302/302, frontend 67/67, Vinext build, and cPanel standalone build.
-The cPanel build reported only its existing large-chunk advisory.
+## NAS and sign-off
 
 No authorized non-production NAS mount or marker was configured. The local
 provider is healthy; NAS integration remains unverified. See
 `phase5-storage-cutover.md` for mount, marker, permission, and backup
 prerequisites. Neither production nor Supabase was accessed.
+
+**DEV storage integrity: PASS. Formal Phase 5 sign-off: PENDING** review of
+the 21 unreferenced objects, the eight remaining action rows, and authorized
+non-production NAS verification. Phase 6 should not start automatically.

@@ -1,6 +1,7 @@
 # Phase 5 storage and cutover runbook
 
-Status: **local DEV historical copy complete** (2026-10-12). No production or NAS
+Status: **local DEV object integrity and isolated historical read checks pass;
+formal Phase 5 sign-off remains pending** (2026-10-12). No production or NAS
 cutover has been executed.
 
 ## Inventory and integrity
@@ -12,8 +13,11 @@ provider preserves these logical bucket/path keys. The backup also contains
 `employee-avatars` (one object) and an empty `fleet-inspection-photos` bucket;
 these keys are accepted by the provider, without adding new business routes.
 The local PostgreSQL DEV database has no `storage.objects` table. Its mapped
-business tables contain 53 distinct nonempty file references, all backed by
+business tables contain 188 distinct nonempty file references, all backed by
 existing local DEV files. None refers to the 162 historical backup objects.
+The old public data is separately restored in `armada_ass_phase5_dev`: 173
+reference occurrences match 141 objects, while 21 objects lack a public data
+reference. See the integrity report for the bucket breakdown.
 
 The immutable historical backup is `C:\ArmadaSystem\ASS\db`; the object root is
 `db/storage/objects`. `backup_checksums.csv` covers four backup archives, not
@@ -29,6 +33,9 @@ node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\obj
 node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\objects --apply
 node scripts/migrate-storage-dev.mjs --source C:\ArmadaSystem\ASS\db\storage\objects --apply
 node scripts/verify-phase5-historical-dev.mjs
+node scripts/reconcile-phase5-business-backup.mjs --backup C:\ArmadaSystem\ASS\db
+node scripts/verify-phase5-isolated-data.mjs --backup C:\ArmadaSystem\ASS\db --isolated-dev
+node scripts/verify-phase5-isolated-dev.mjs --isolated-dev
 ```
 
 The first pass inventories without copying; the second copies and checks size
@@ -43,6 +50,16 @@ unsupported types, and failures. The 2026-10-12 DEV run copied and verified
 before cutover. Retain the original backup. File references in PostgreSQL are
 not mass-rewritten; the Node route translates the retained logical key to an
 authorized short-lived link.
+
+The isolated dataset uses the current DEV schema and the old public backup
+data, with its database identity checked before each restore. Run
+`prepare-phase5-isolated-dev.mjs --isolated-dev` only after restoring that
+dataset. It fills the application-owned auth compatibility table using random
+unusable hashes and gives three test roles new private credentials. It never
+imports old auth password hashes or touches `armada_ass_dev`.
+The isolated API verifier expects that database on local backend port 3007,
+with the frontend on 3008 and standalone auth enabled. Its credentials and
+detailed reconciliation output stay in ignored `database/private/`.
 
 ## Providers and NAS mount
 
@@ -74,8 +91,10 @@ to HCGA administration and HCGA/Director viewing; employees cannot access
 another report through an attachment ID. Uploads use domain routes, size/type
 limits and safe generated object paths. The frontend receives no filesystem or
 SMB path. The standalone photo and announcement routes are implemented, but
-historical business metadata is absent from the current DEV database, so
-authorized historical UI links and browser UAT remain open.
+historical business metadata is absent from the current `armada_ass_dev`, so
+the isolated DEV dataset is used for historical UI checks. Desktop browser
+checks passed for an employee photo, payroll attachment and training PPTX.
+Eight matrix action rows and formal browser UAT remain open.
 
 ## Cutover sequence (not executed)
 
