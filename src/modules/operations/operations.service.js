@@ -11,6 +11,8 @@ const rules = [
  [/^Hanya pemohon/,403,'FORBIDDEN'],
  [/^Pengajuan tidak bisa diproses: atasan/,422,'MANAGER_REQUIRED'],
  [/^Saldo cuti tidak mencukupi/,422,'INSUFFICIENT_LEAVE_BALANCE'],
+ [/^LEAVE_INTERVAL_OVERLAP$/,409,'LEAVE_INTERVAL_OVERLAP'],
+ [/^LEAVE_INTERVAL_INVALID$/,422,'INVALID_OPERATION'],
  [/^Rentang hanya berisi hari OFF/,422,'NO_WORK_DAYS'],
  [/^Cuti tahunan lintas tahun/,422,'ANNUAL_LEAVE_CROSSES_YEAR'],
  [/^Jam keluar harus setelah jam masuk/,422,'CORRECTION_TIME_INVALID'],

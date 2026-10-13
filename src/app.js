@@ -39,8 +39,13 @@ export const AUTH_LOG_REDACTIONS = [
   'token', 'accessToken', 'refreshToken', 'access_token', 'refresh_token'
 ]
 
-export function buildApp() {
+export const trustApprovedProxy = trustedProxyIps =>
+  (address, hop) => hop === 0 && trustedProxyIps.includes(address)
+
+export function buildApp({ trustedProxyIps = env.TRUSTED_PROXY_IPS } = {}) {
   const app = Fastify({
+    // Only the immediate, explicitly configured proxy may supply a client IP.
+    trustProxy: trustApprovedProxy(trustedProxyIps),
     logger: {
       redact: AUTH_LOG_REDACTIONS,
       serializers: {

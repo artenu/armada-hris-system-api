@@ -61,6 +61,7 @@ it.each([{...user,employee_id:null},{...user,must_change_password:true}])('block
 it.each([
  ['Masih ada pengajuan koreksi aktif untuk tanggal ini',409,'CORRECTION_ALREADY_PENDING'],
  ['Saldo cuti tidak mencukupi',422,'INSUFFICIENT_LEAVE_BALANCE'],
+ ['LEAVE_INTERVAL_OVERLAP',409,'LEAVE_INTERVAL_OVERLAP'],
  ['Rentang hanya berisi hari OFF/libur; tidak ada hari kerja yang diajukan',422,'NO_WORK_DAYS'],
  ['Cuti tahunan lintas tahun harus dibuat sebagai dua pengajuan',422,'ANNUAL_LEAVE_CROSSES_YEAR'],
  ['Pengajuan sudah diproses',409,'REQUEST_STATE_CONFLICT'],

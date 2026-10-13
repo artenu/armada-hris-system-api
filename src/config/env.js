@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { z } from 'zod'
+import { isIP } from 'node:net'
 
 const envSchema = z.object({
   NODE_ENV: z
@@ -39,6 +40,9 @@ const envSchema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
   REFRESH_COOKIE_NAME: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).default('refresh_token'),
   FRONTEND_ORIGIN: z.string().url().optional(),
+  TRUSTED_PROXY_IPS: z.string().default('')
+    .transform(value => value.split(',').map(ip => ip.trim()).filter(Boolean))
+    .refine(ips => ips.every(ip => isIP(ip) !== 0), 'Use exact proxy IP addresses'),
   STORAGE_DRIVER: z.enum(['local', 'nas']).default('local'),
   STORAGE_LOCAL_ROOT: z.string().min(1).optional(),
   STORAGE_NAS_ROOT: z.string().min(1).optional(),

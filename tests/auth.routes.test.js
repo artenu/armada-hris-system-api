@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import bcrypt from 'bcrypt'
+import Fastify from 'fastify'
 import { createHash, randomUUID } from 'node:crypto'
 
 const userId = '00000000-0000-4000-8000-000000000001'
@@ -200,6 +201,58 @@ it('rate limits login attempts', async () => {
     statuses.push(response.statusCode)
   }
   expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+})
+
+it('does not share the five-attempt login bucket between accounts behind one proxy', async () => {
+  const attempt = identifier => app.inject({ method: 'POST', url: '/api/auth/login',
+    remoteAddress: '127.0.0.1', headers: { 'x-forwarded-for': '198.51.100.41' },
+    payload: { identifier, password: 'wrong' } })
+  for (let i = 0; i < 5; i++) {
+    expect((await attempt('first@example.test')).statusCode).toBe(401)
+    expect((await attempt('second@example.test')).statusCode).toBe(401)
+  }
+  expect((await attempt('first@example.test')).json()).toEqual({ error: 'RATE_LIMITED' })
+  expect((await attempt('second@example.test')).statusCode).toBe(429)
+  expect((await attempt('third@example.test')).statusCode).toBe(401)
+})
+
+it('uses the same failure and limit responses for known and unknown accounts', async () => {
+  const attempt = identifier => app.inject({ method: 'POST', url: '/api/auth/login',
+    remoteAddress: '198.51.100.86', payload: { identifier, password: 'wrong' } })
+  for (let i = 0; i < 5; i++) {
+    repository.findAuthUserByEmail.mockResolvedValueOnce(null)
+    expect((await attempt('unknown@example.test')).json()).toEqual({ error: 'INVALID_CREDENTIALS' })
+    expect((await attempt('known@example.test')).json()).toEqual({ error: 'INVALID_CREDENTIALS' })
+  }
+  expect((await attempt('unknown@example.test')).json()).toEqual({ error: 'RATE_LIMITED' })
+  expect((await attempt('known@example.test')).json()).toEqual({ error: 'RATE_LIMITED' })
+})
+
+it('ignores forged forwarded addresses from an untrusted direct client', async () => {
+  const attempt = forwarded => app.inject({ method: 'POST', url: '/api/auth/login',
+    remoteAddress: '198.51.100.85', headers: { 'x-forwarded-for': forwarded },
+    payload: { identifier: 'forged@example.test', password: 'wrong' } })
+  for (let i = 0; i < 5; i++) {
+    expect((await attempt(`203.0.113.${i + 1}`)).statusCode).toBe(401)
+  }
+  expect((await attempt('203.0.113.99')).statusCode).toBe(429)
+})
+
+it('trusts only the immediate approved proxy and its nearest forwarded address', async () => {
+  const { trustApprovedProxy } = await import('../src/app.js')
+  const proxyApp = Fastify({ trustProxy: trustApprovedProxy(['127.0.0.1']) })
+  proxyApp.get('/test-client-ip', request => ({ ip: request.ip }))
+  try {
+    await proxyApp.ready()
+    const trusted = await proxyApp.inject({ url: '/test-client-ip', remoteAddress: '127.0.0.1',
+      headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.42' } })
+    expect(trusted.json()).toEqual({ ip: '198.51.100.42' })
+    const untrusted = await proxyApp.inject({ url: '/test-client-ip', remoteAddress: '192.0.2.10',
+      headers: { 'x-forwarded-for': '198.51.100.42' } })
+    expect(untrusted.json()).toEqual({ ip: '192.0.2.10' })
+  } finally {
+    await proxyApp.close()
+  }
 })
 
 const changePassword = (payload, token) => app.inject({
