@@ -85,7 +85,7 @@ production-like database first; do not overwrite the established DEV dataset.
 | HR | `employees`, addresses, contracts, company/organization references, active/inactive state and effective dates | Row counts and business keys match; zero dangling foreign keys; owner approves any intentional exclusions. |
 | Payroll | Runs, employee results, compensation, overrides, payment decisions and accountability attachment links by period/company | Counts, money totals, status, and per-employee results match approved source exports; no recalculation during import. |
 | Attendance | Raw logs, daily records, periods, corrections and device links by employee/date; check Asia/Jakarta date boundaries | Counts and per-day state match; zero duplicate employee/date keys or broken links. |
-| Attachments | Storage metadata and every business path, bucket, size and SHA-256 against physical NAS objects | Zero missing referenced objects or checksum mismatches; authorized preview/download and denial checks pass. |
+| Attachments | Storage metadata and every business path, bucket, size and SHA-256 against physical primary-disk objects | Zero missing referenced objects or checksum mismatches; authorized preview/download and denial checks pass. |
 
 For each table, reconcile `COUNT(*)` and primary-key sets, then compare
 domain-specific aggregates. For monetary fields compare exact `numeric`
@@ -100,7 +100,8 @@ path occurrences resolved to 141 distinct objects, with zero missing and 21
 unreferenced objects preserved. Those counts must **not** be assumed to equal
 the final Supabase state. Inventory and hash the final delta, preserve the 21
 unreferenced objects without inventing business links, and test the configured
-NAS provider's isolation, read/write permissions, backup, and restore before
+local primary root's isolation, read/write permissions, independent NAS backup,
+and restore before
 release. See `phase5-file-integrity.md` and `phase5-storage-cutover.md`.
 
 ## Rehearsal evidence (2026-10-13)
@@ -125,6 +126,7 @@ release. See `phase5-file-integrity.md` and `phase5-storage-cutover.md`.
   ATMS, or ARMADA-SRV service was touched.
 
 Remaining prerequisites: approved final Supabase extraction and reconciliation,
-production credential and backup provisioning, authorized NAS mount and restore
-test, cutover rehearsal with current data, and explicit production deployment
-approval.
+production credential and backup provisioning, dedicated local primary storage
+and NAS backup restore test, cutover rehearsal with current data, and explicit
+production deployment approval. See `production-data-rehearsal.md` for the
+historical data import evidence and final synchronization gates.

@@ -61,26 +61,24 @@ The isolated API verifier expects that database on local backend port 3007,
 with the frontend on 3008 and standalone auth enabled. Its credentials and
 detailed reconciliation output stay in ignored `database/private/`.
 
-## Providers and NAS mount
+## Primary storage and NAS backup
 
 DEV: `STORAGE_DRIVER=local`, `STORAGE_LOCAL_ROOT=./storage`.
 
-Production: `STORAGE_DRIVER=nas`, an **absolute** mounted share in
-`STORAGE_NAS_ROOT`, and a non-secret `STORAGE_NAS_VOLUME_ID` of at least eight
-characters. The mounted share must contain `.armada-ass-nas-volume` whose sole
-contents equal that ID. Create this marker on the verified share during NAS
-provisioning. Node checks it before every storage operation. An absent or wrong
-marker returns `STORAGE_UNAVAILABLE`; it never falls back to local storage.
-The share must be writable only by the application service account and the
-backup operator, and readable by that service account. Do not put SMB/NAS
-credentials in the application or repository. Mount and permissions are host
-operations. Restrict the service account to the application storage root and
-arrange independent NAS snapshots/backups with a tested restore procedure.
+Current production decision (2026-10-14): local disk is the primary provider,
+with NAS used only for independent backups. Set `STORAGE_DRIVER=local` and an
+**absolute** `STORAGE_LOCAL_ROOT` outside the backend release. Provision a
+dedicated directory writable by the application service account and backup
+operator, monitor free space, and test a complete restore of that directory
+from NAS. Keep NAS credentials in host backup tooling, outside the application
+and repository. The optional `nas` provider and its volume marker remain
+available only if a future primary-storage decision explicitly selects it.
 
-`GET /health` reports database and storage status separately. Storage health
-checks the root and marker without creating a file. Monitor `degraded` and
-`STORAGE_UNAVAILABLE` responses; stop file writes if the NAS mount is lost.
-Monitor free space, mount state, permissions, and backup freshness on the host.
+`GET /health` reports database and storage status separately. The local
+provider checks that its primary root exists and is readable/writable without
+creating a file. Monitor `degraded`, `ROOT_UNAVAILABLE`, free space,
+permissions, and NAS backup freshness; stop file writes if primary storage is
+unavailable.
 
 ## Application access
 
@@ -103,14 +101,14 @@ Eight matrix action rows and formal browser UAT remain open.
 2. Take a final database backup and confirm its restore procedure.
 3. Enter a maintenance/read-only window if writes can continue on the old
    system; record the start time.
-4. Capture the final file delta from the existing backup source and rerun the
-   migration tool against a staging destination. Resolve every integrity and
-   reference exception.
-5. Mount the NAS share, verify its marker, permissions, capacity, snapshots,
-   and read/write access as the service account.
+4. Capture a coordinated final database and file snapshot, then rebuild an
+   isolated target. Resolve every integrity and reference exception before
+   switch-over; see `production-data-rehearsal.md`.
+5. Verify the dedicated local primary root and test the independent NAS backup
+   and restore as the service and backup accounts.
 6. Configure private environment values: DB connection, JWT/refresh secrets,
-   `FRONTEND_ORIGIN`, `PUBLIC_API_ORIGIN`, `STORAGE_DRIVER=nas`,
-   `STORAGE_NAS_ROOT`, `STORAGE_NAS_VOLUME_ID`, and optional independent
+   `FRONTEND_ORIGIN`, `PUBLIC_API_ORIGIN`, `STORAGE_DRIVER=local`, an absolute
+   `STORAGE_LOCAL_ROOT` outside the release, and optional independent
    `STORAGE_SIGNING_SECRET`.
 7. Start the backend; require database and storage `ok` in `/health`.
 8. Build/deploy the frontend with `VITE_STANDALONE_AUTH=true` and the correct
@@ -119,11 +117,11 @@ Eight matrix action rows and formal browser UAT remain open.
 9. Smoke test login, each migrated domain, representative uploads/downloads,
    signed-link expiry, and browser network/WebSocket traffic. Then end the
    maintenance window.
-10. Monitor errors, NAS mount, DB health, integrity samples, and backups. If
+10. Monitor errors, local storage, DB health, integrity samples, and backups. If
     rollback is needed, stop writes, restore the recorded DB/file snapshot as
     one consistent pair, and route traffic to the prior release.
 
-Production credentials, NAS paths, and production content must remain outside
+Production credentials, primary/backup paths, and production content must remain outside
 Git. The production database and NAS must not be touched by the DEV migration
 script.
 
