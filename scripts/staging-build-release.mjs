@@ -41,7 +41,7 @@ try {
   const archive = join(work, 'src.tar')
   execFileSync('git', ['archive', '--format=tar', '-o', archive, args.sha, 'armada-single-system-be', 'armada-single-system-fe-migration'], { cwd: repo })
   // Windows bsdtar (GNU tar from Git Bash treats 'C:' as a remote host).
-  execFileSync(join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe'), ['-xf', archive, '-C', work])
+  execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', archive, '-C', work])
   const fe = join(work, 'armada-single-system-fe-migration'), be = join(work, 'armada-single-system-be')
 
   // ---- Frontend: static cPanel build, same-origin API (twice, must match) ------
