@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcrypt'
 import { describe, it, expect, vi } from 'vitest'
 import { changeRequiredPasswordSchema, normalizeLoginIdentifier } from '../src/modules/auth/auth.schema.js'
-import { columns, regionColumns, employeeReferenceColumns, fixturePath, validateFixture, validateTarget, generatePasswords, seedDevelopmentDatabase, PASSWORD_COST } from '../scripts/seed-dev.mjs'
+import { columns, regionColumns, employeeReferenceColumns, fixturePath, validateFixture, validateTarget, verifyTargetConfig, generatePasswords, seedDevelopmentDatabase, PASSWORD_COST } from '../scripts/seed-dev.mjs'
 
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'))
 const config = { nodeEnv: 'development', host: 'localhost', port: 5432, database: 'armada_ass_dev', user: 'postgres' }
@@ -91,6 +91,22 @@ function options(db) {
     appendCredentials: vi.fn(async () => vi.fn())
   }
 }
+
+describe('verification target opt-in', () => {
+  const env = { NODE_ENV: 'development', DB_HOST: 'localhost', DB_PORT: '5432' }
+  it('accepts armada_ass_dev, or a UAT clone only when it is named explicitly', () => {
+    expect(() => validateTarget(verifyTargetConfig({ ...env, DB_NAME: 'armada_ass_dev' }))).not.toThrow()
+    expect(() => validateTarget(verifyTargetConfig({ ...env, DB_NAME: 'armada_ass_uat6a_dev', ASS_UAT_CLONE: 'armada_ass_uat6a_dev' }))).not.toThrow()
+    for (const [name, clone] of [['armada_ass_uat6a_dev', undefined], ['armada_ass_uat6a_dev', 'armada_ass_uat6b_dev'],
+      ['armada_ass_phase5_dev', 'armada_ass_phase5_dev'], ['production', 'production'], ['armada_ass_uat_prod', 'armada_ass_uat_prod']]) {
+      expect(() => validateTarget(verifyTargetConfig({ ...env, DB_NAME: name, ASS_UAT_CLONE: clone }))).toThrow(expect.objectContaining({ code: 'DEV_DATABASE_ONLY' }))
+    }
+  })
+  it('never lets the seeder target a UAT clone', async () => {
+    const db = databaseDouble()
+    await expect(seedDevelopmentDatabase({ ...options(db), config: { ...config, database: 'armada_ass_uat6a_dev' } })).rejects.toMatchObject({ code: 'DEV_DATABASE_ONLY' })
+  })
+})
 
 describe('DEV seed target guards', () => {
   it.each([

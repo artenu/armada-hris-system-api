@@ -3,21 +3,21 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import pg from 'pg'
 import dotenv from 'dotenv'
-import { backendRoot, fixturePath, validateTarget, validateFixture } from './seed-dev.mjs'
+import { backendRoot, fixturePath, validateTarget, verifyTargetConfig, validateFixture } from './seed-dev.mjs'
 import { pool } from '../src/database/pool.js'
 
 dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
-validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
+validateTarget(verifyTargetConfig())
 assert.equal(process.env.DB_USER,'armada_app_dev')
 assert.ok(!process.env.DATABASE_URL && process.argv.length === 2)
 const fixture = JSON.parse(await readFile(fixturePath,'utf8')); validateFixture(fixture)
 const password = process.env.DEV_SEED_ADMIN_PASSWORD ?? (await readFile(join(backendRoot,'database/private/admin-password.txt'),'utf8')).trim()
-const admin = new pg.Client({ host: 'localhost', port: 5432, database: 'armada_ass_dev', user: 'postgres', password, connectionTimeoutMillis: 5000 })
+const admin = new pg.Client({ host: 'localhost', port: 5432, database: process.env.DB_NAME, user: 'postgres', password, connectionTimeoutMillis: 5000 })
 let runtime
 try {
   await admin.connect()
   const identity = (await admin.query('SELECT current_database() db,current_user usr,host(inet_server_addr()) host')).rows[0]
-  assert.deepEqual([identity.db,identity.usr],['armada_ass_dev','postgres'])
+  assert.deepEqual([identity.db,identity.usr],[process.env.DB_NAME,'postgres'])
   assert.ok(['127.0.0.1','::1'].includes(identity.host))
   const rows = await admin.query(`SELECT so.id order_id, ti.id target_id FROM public.fleet_service_orders so
     JOIN public.fleet_units u ON u.id=so.unit_id CROSS JOIN public.kpi_cycle_target_items ti

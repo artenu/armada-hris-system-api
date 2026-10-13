@@ -4,12 +4,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import dotenv from 'dotenv'
-import { backendRoot, credentialsPath, fixturePath, validateTarget, validateFixture, assertIgnoredCredentialPath } from './seed-dev.mjs'
+import { backendRoot, credentialsPath, fixturePath, validateTarget, verifyTargetConfig, validateFixture, assertIgnoredCredentialPath } from './seed-dev.mjs'
 import { buildApp } from '../src/app.js'
 import { pool } from '../src/database/pool.js'
 
 dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
-validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
+validateTarget(verifyTargetConfig())
 assert.equal(process.env.DB_USER, 'armada_app_dev')
 assert.ok(!process.env.DATABASE_URL)
 assertIgnoredCredentialPath()
@@ -195,7 +195,7 @@ try {
   const finalDetail = await result('GET', `/api/payroll/runs/${runId}/detail`, hcga)
   const ownResultIds = new Set([finance.employees[0].result_id, ...finalDetail.details.filter(x => x.employee_id === finance.employees[0].id).map(x => x.id)])
   check('employee sees own paid slip only', slips.some(x => x.payroll_run_id === runId) && slips.every(x => ownResultIds.has(x.result_id)))
-  console.log(`Phase 4 DEV E2E: ${checks.length} checks passed in armada_ass_dev.`)
+  console.log(`Phase 4 DEV E2E: ${checks.length} checks passed in ${process.env.DB_NAME}.`)
 } catch (error) {
   console.error(`Phase 4 DEV E2E failed at ${stage}: ${error.message}`)
   process.exitCode = 1

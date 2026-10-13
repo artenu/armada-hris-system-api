@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import dotenv from 'dotenv'
-import { backendRoot, fixturePath, validateTarget, validateFixture } from './seed-dev.mjs'
+import { backendRoot, fixturePath, validateTarget, verifyTargetConfig, validateFixture } from './seed-dev.mjs'
 import { buildApp } from '../src/app.js'
 import { storage, signObjectLink, verifyObjectLink } from '../src/storage/storage.js'
 
 dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
-validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
+validateTarget(verifyTargetConfig())
 assert.equal(process.env.DB_USER, 'armada_app_dev')
 assert.notEqual(process.env.STORAGE_DRIVER, 'nas')
 assert.ok(!process.env.DATABASE_URL)

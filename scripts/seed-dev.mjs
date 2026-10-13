@@ -195,12 +195,21 @@ export class SeedError extends Error {
 function requireCondition(condition, code) {
   if (!condition) throw new SeedError(code)
 }
+export const UAT_CLONE_DATABASE = /^armada_ass_uat[a-z0-9]{1,20}_dev$/
 export function validateTarget(config) {
   requireCondition(config.nodeEnv === 'development', 'DEV_ONLY')
   requireCondition(config.host === 'localhost', 'LOCALHOST_ONLY')
   requireCondition(Number(config.port) === 5432, 'LOCAL_PORT_ONLY')
-  requireCondition(config.database === 'armada_ass_dev', 'DEV_DATABASE_ONLY')
+  // Verification scripts may target a disposable local UAT clone only when the
+  // caller names it explicitly (ASS_UAT_CLONE); seeding never passes this flag.
+  const uatClone = config.allowUatClone === true && UAT_CLONE_DATABASE.test(config.database ?? '')
+  requireCondition(config.database === 'armada_ass_dev' || uatClone, 'DEV_DATABASE_ONLY')
   requireCondition(config.user === 'postgres', 'LOCAL_ADMIN_REQUIRED')
+}
+// Target of the opt-in verify-*-dev.mjs scripts: armada_ass_dev, or the UAT clone named in ASS_UAT_CLONE.
+export function verifyTargetConfig(env = process.env) {
+  return { nodeEnv: env.NODE_ENV, host: env.DB_HOST, port: env.DB_PORT, database: env.DB_NAME, user: 'postgres',
+    allowUatClone: Boolean(env.ASS_UAT_CLONE) && env.ASS_UAT_CLONE === env.DB_NAME }
 }
 export function validateFixture(fixture) {
   requireCondition(fixture?.version === 7 && Array.isArray(fixture.logins), 'INVALID_FIXTURE')

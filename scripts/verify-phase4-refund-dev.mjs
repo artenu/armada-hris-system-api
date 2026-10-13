@@ -5,11 +5,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import pg from 'pg'
 import dotenv from 'dotenv'
-import { backendRoot, fixturePath, validateTarget, validateFixture } from './seed-dev.mjs'
+import { backendRoot, fixturePath, validateTarget, verifyTargetConfig, validateFixture } from './seed-dev.mjs'
 import { buildApp } from '../src/app.js'
 
 dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
-validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
+validateTarget(verifyTargetConfig())
 assert.equal(process.env.DB_USER, 'armada_app_dev')
 assert.ok(!process.env.DATABASE_URL && process.argv.length === 2)
 const f = JSON.parse(await readFile(fixturePath, 'utf8')); validateFixture(f)
@@ -26,7 +26,7 @@ const contributionId = 'f4000000-0000-4000-8000-000000000004'
 try {
   await admin.connect(); await app.ready()
   const identity = (await admin.query('SELECT current_database() db,current_user usr,inet_server_addr()::text host')).rows[0]
-  assert.equal(identity.db, 'armada_ass_dev'); assert.equal(identity.usr, 'postgres')
+  assert.equal(identity.db, process.env.DB_NAME); assert.equal(identity.usr, 'postgres')
   assert.ok(['127.0.0.1','::1'].includes(identity.host.split('/')[0]))
   const employee = (await admin.query('SELECT status,inactive_date FROM public.employees WHERE id=$1', [employeeId])).rows[0]
   assert.equal(employee.status, 'active'); assert.equal(employee.inactive_date, null)
@@ -62,7 +62,7 @@ try {
     assert.equal(Number(paid.refunded_amount),250000); checks++
     const state = (await admin.query('SELECT status FROM public.employee_deposit_accounts WHERE employee_id=$1',[employeeId])).rows[0]
     assert.equal(state.status,'refunded'); checks++
-    console.log(`Phase 4 DEV refund E2E: ${checks} checks passed in armada_ass_dev.`)
+    console.log(`Phase 4 DEV refund E2E: ${checks} checks passed in ${process.env.DB_NAME}.`)
   }
 } catch (error) {
   console.error('Phase 4 DEV refund E2E failed:', error.message)

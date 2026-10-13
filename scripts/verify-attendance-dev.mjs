@@ -4,25 +4,27 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import dotenv from 'dotenv'
 import pg from 'pg'
-import { backendRoot, fixturePath, credentialsPath, validateTarget, validateFixture, assertIgnoredCredentialPath } from './seed-dev.mjs'
+import { backendRoot, fixturePath, credentialsPath, validateTarget, verifyTargetConfig, validateFixture, assertIgnoredCredentialPath } from './seed-dev.mjs'
 
 async function main() {
   assert.equal(process.argv.length, 2)
   dotenv.config({ path: join(backendRoot, '.env'), quiet: true })
   assert.ok(!process.env.DATABASE_URL)
-  validateTarget({ nodeEnv: process.env.NODE_ENV, host: process.env.DB_HOST,
-    port: process.env.DB_PORT, database: process.env.DB_NAME, user: 'postgres' })
+  validateTarget(verifyTargetConfig())
   assert.equal(process.env.DB_USER, 'armada_app_dev')
   assertIgnoredCredentialPath()
   const fixture = JSON.parse(await readFile(fixturePath, 'utf8'))
   validateFixture(fixture)
   const lines = (await readFile(credentialsPath, 'utf8')).split(/\r?\n/)
   const passwords = new Map(fixture.logins.map(login => [login.username, lines[lines.indexOf(login.username) + 1]]))
-  const client = new pg.Client({ host: 'localhost', port: 5432, database: 'armada_ass_dev',
+  const client = new pg.Client({ host: 'localhost', port: 5432, database: process.env.DB_NAME,
     user: 'armada_app_dev', password: process.env.DB_PASSWORD })
   await client.connect()
+  // Close on any early failure so a failed guard cannot leave the process hanging.
+  const guard = async check => { try { return await check() } catch (error) { await client.end().catch(() => {}); throw error } }
+  await guard(async () => {
   const identity = (await client.query('SELECT current_database() AS db,current_user AS role,host(inet_server_addr()) AS address')).rows[0]
-  assert.ok(identity.db === 'armada_ass_dev' && identity.role === 'armada_app_dev' && ['127.0.0.1','::1'].includes(identity.address))
+  assert.ok(identity.db === process.env.DB_NAME && identity.role === 'armada_app_dev' && ['127.0.0.1','::1'].includes(identity.address))
   const rights = (await client.query(`SELECT
     has_function_privilege(current_user,'public.employee_desktop_checkin(numeric,numeric,numeric,text)','EXECUTE') AS employee,
     has_function_privilege(current_user,'public.process_attendance_range(date,date)','EXECUTE') AS bulk,
@@ -30,7 +32,16 @@ async function main() {
     has_function_privilege(current_user,'public.resolve_employee_schedule(uuid,date)','EXECUTE') AS other_schedule,
     has_table_privilege(current_user,'public.attendance_daily','SELECT,INSERT,UPDATE,DELETE') AS daily,
     has_table_privilege(current_user,'public.payroll_runs','SELECT,INSERT,UPDATE,DELETE') AS payroll`)).rows[0]
-  assert.ok(rights.employee && !rights.bulk && !rights.correction && !rights.other_schedule && !rights.daily && !rights.payroll)
+  // Migration 023 grants manual_attendance_range for the HCGA date-range manual
+  // entry; the function must still reject a non-HCGA caller.
+  assert.ok(rights.employee && !rights.bulk && rights.correction && !rights.other_schedule && !rights.daily && !rights.payroll)
+  const employeeLogin = fixture.logins.find(login => login.username === 'dev.employee')
+  await client.query('BEGIN')
+  try {
+    await client.query("SELECT set_config('app.user_id',$1,true)", [employeeLogin.user_id])
+    await assert.rejects(client.query("SELECT public.manual_attendance_range(public.my_employee_id(),current_date,current_date,'08:00','17:00','present','DEV denied range')"), /Akses ditolak/)
+  } finally { await client.query('ROLLBACK') }
+  })
   const hcgaId = fixture.logins.find(login => login.username === 'dev.hcga').user_id
   async function ownToday(userId) {
     await client.query('BEGIN')
@@ -53,7 +64,7 @@ async function main() {
   } finally { await client.end() }
 
   const origin = process.env.DEV_API_BASE_URL ?? 'http://localhost:3001'
-  assert.match(origin, /^http:\/\/localhost:300[12]$/)
+  assert.match(origin, /^http:\/\/localhost:30\d\d$/)
   async function request(path, token, payload) {
     const response = await fetch(origin + path, { method: payload ? 'POST' : 'GET',
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(payload ? { 'Content-Type': 'application/json' } : {}) },
@@ -100,9 +111,9 @@ async function main() {
     // HCGA self-service cannot see the employee's punched record.
     assert.ok(ownHistory.body.items.length === 0 || ownHistory.body.items[0].first_in !== history.body.items[0].first_in)
     await request('/api/auth/logout', hcgaLogin.body.access_token, {})
-    assert.equal((await fetch('http://localhost:5173')).status, 200)
+    assert.equal((await fetch(process.env.DEV_FRONTEND_URL ?? 'http://localhost:5173')).status, 200)
     console.log('Attendance DEV verification: PASS (API flow, duplicates, own-data isolation, runtime privileges, rollback/context, Profile/Directory regression, health/frontend).')
     console.log('Repeat-safe: existing synthetic employee punches are retained; no delete/reset or credential rotation.')
   } finally { await request('/api/auth/logout', token, {}) }
 }
-main().catch(() => { console.error('Attendance DEV verification: FAILED. No credentials or raw database errors are logged.'); process.exitCode = 1 })
+main().catch(error => { console.error('Attendance DEV verification: FAILED. No credentials or raw database errors are logged.'); if (process.env.VERIFY_DEBUG === '1') console.error(String(error?.message).slice(0, 300)); process.exitCode = 1 })

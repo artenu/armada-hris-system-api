@@ -4,19 +4,19 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import pg from 'pg'
 import dotenv from 'dotenv'
-import { backendRoot,credentialsPath,fixturePath,validateTarget,validateFixture,assertIgnoredCredentialPath } from './seed-dev.mjs'
+import { backendRoot,credentialsPath,fixturePath,validateTarget, verifyTargetConfig,validateFixture,assertIgnoredCredentialPath } from './seed-dev.mjs'
 let stage='local guards'
 async function main() {
  assert.equal(process.argv.length,2)
  dotenv.config({path:join(backendRoot,'.env'),quiet:true})
- validateTarget({nodeEnv:process.env.NODE_ENV,host:process.env.DB_HOST,port:process.env.DB_PORT,database:process.env.DB_NAME,user:'postgres'})
+ validateTarget(verifyTargetConfig())
  assert.equal(process.env.DB_USER,'armada_app_dev');assert.ok(!process.env.DATABASE_URL);assertIgnoredCredentialPath()
  const f=JSON.parse(await readFile(fixturePath,'utf8'));validateFixture(f)
  const lines=(await readFile(credentialsPath,'utf8')).split(/\r?\n/)
  const password=name=>lines[lines.indexOf(name)+1]
  const tokens=[]
  const api=process.env.DEV_API_BASE_URL??'http://localhost:3001'
- assert.match(api,/^http:\/\/localhost:300[12]$/)
+ assert.match(api,/^http:\/\/localhost:30\d\d$/)
  async function request(path,token,body) {
   const r=await fetch(api+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})})
   return {status:r.status,body:r.status===204?null:await r.json()}
@@ -136,10 +136,10 @@ async function main() {
    assert.equal(final.status,decision==='approve'?'approved':'rejected');assert.ok(final.timeline.length>=2);assert.deepEqual(final.payload,{})
   }
   stage='Real PostgreSQL rollback and privileges'
-  const client=new pg.Client({host:'localhost',port:5432,database:'armada_ass_dev',user:'armada_app_dev',password:process.env.DB_PASSWORD});await client.connect()
+  const client=new pg.Client({host:'localhost',port:5432,database:process.env.DB_NAME,user:'armada_app_dev',password:process.env.DB_PASSWORD});await client.connect()
   try {
    const identity=(await client.query('SELECT current_database() db,current_user role,host(inet_server_addr()) address')).rows[0]
-   assert.ok(identity.db==='armada_ass_dev'&&identity.role==='armada_app_dev'&&['127.0.0.1','::1'].includes(identity.address))
+   assert.ok(identity.db===process.env.DB_NAME&&identity.role==='armada_app_dev'&&['127.0.0.1','::1'].includes(identity.address))
    const rights=(await client.query(`SELECT has_table_privilege(current_user,'public.attendance_daily','SELECT,INSERT,UPDATE,DELETE') direct,
     has_table_privilege(current_user,'public.payroll_runs','SELECT,INSERT,UPDATE,DELETE') payroll,
     has_function_privilege(current_user,'public.create_service_request(text,text,text,jsonb)','EXECUTE') raw_create,
@@ -165,9 +165,9 @@ async function main() {
   } finally {await client.end()}
   const content=JSON.stringify((await get('/api/me/requests',employee)).items)
   assert.ok(!/encrypted_password|bank_account|base_salary|payable_day|npwp/.test(content))
-  assert.equal((await fetch('http://localhost:5173')).status,200)
+  assert.equal((await fetch(process.env.DEV_FRONTEND_URL??'http://localhost:5173')).status,200)
   console.log('Phase1 E2E PASS: Attendance correction approval/rejection; Leave preview/balance/approval/rejection/cancellation; Request approval/rejection; isolation, auth, rollback/context, privileges and regressions.')
   console.log('Repeat-safe: finalized requests are reused; no deletes, resets, password rotation, remote access or deployments.')
  } finally {for(const token of tokens)await request('/api/auth/logout',token,{})}
 }
-main().catch(()=>{console.error('Phase1 E2E FAILED at '+stage+'. Secret values and raw SQL errors are suppressed.');process.exitCode=1})
+main().catch(error=>{console.error('Phase1 E2E FAILED at '+stage+'. Secret values and raw SQL errors are suppressed.');if(process.env.VERIFY_DEBUG==='1')console.error(String(error?.message).slice(0,300));process.exitCode=1})
