@@ -88,7 +88,8 @@ try {
   for (const file of files) {
     const rel = relative(out, file).split(sep).join('/')
     if (/(^|\/)\.env(\.|$)(?!example)/.test(rel) && !rel.endsWith('.env.example')) scan.env_files++
-    if (/database\/private|pgpass/.test(rel)) scan.private_paths++
+    // Credential files only; node_modules/pgpass is the pg client's reader library.
+    if (/database\/private\/|(^|\/)(pgpass\.conf|\.pgpass)$/.test(rel)) scan.private_paths++
     const text = (await readFile(file)).toString('latin1')
     if (secrets.some(secret => text.includes(secret))) scan.dev_secret_hits++
     if (rel.startsWith('frontend/') && /localhost:30\d\d/.test(text)) scan.localhost_api++
