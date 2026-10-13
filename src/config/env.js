@@ -1,6 +1,13 @@
 import 'dotenv/config'
 import { z } from 'zod'
 import { isIP } from 'node:net'
+import { isAbsolute, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const backendRoot = resolve(fileURLToPath(new URL('../../', import.meta.url))).toLowerCase()
+const localProductionRoot = value => Boolean(value && isAbsolute(value)
+  && resolve(value).toLowerCase() !== backendRoot
+  && !resolve(value).toLowerCase().startsWith(backendRoot + sep))
 
 const envSchema = z.object({
   NODE_ENV: z
@@ -55,8 +62,9 @@ const envSchema = z.object({
   path: ['STORAGE_NAS_ROOT'], message: 'Required for NAS provider'
 }).refine((value) => value.STORAGE_DRIVER !== 'nas' || Boolean(value.STORAGE_NAS_VOLUME_ID), {
   path: ['STORAGE_NAS_VOLUME_ID'], message: 'Required for NAS provider'
-}).refine((value) => value.NODE_ENV !== 'production' || value.STORAGE_DRIVER === 'nas', {
-  path: ['STORAGE_DRIVER'], message: 'Production requires NAS provider'
+}).refine((value) => value.NODE_ENV !== 'production' || value.STORAGE_DRIVER !== 'local'
+  || localProductionRoot(value.STORAGE_LOCAL_ROOT), {
+  path: ['STORAGE_LOCAL_ROOT'], message: 'Production local storage requires an absolute root outside the backend release'
 })
 
 const parsed = envSchema.safeParse(process.env)
