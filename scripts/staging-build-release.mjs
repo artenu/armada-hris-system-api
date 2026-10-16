@@ -1,7 +1,7 @@
 // Phase 6B.1: build the staging application package from a committed revision.
 // Local build machine only; never touches a server.
 //
-//   <node22> scripts/staging-build-release.mjs --sha <full commit> --out <empty dir outside the repo> --node20 <node 20 executable>
+//   <node22> scripts/staging-build-release.mjs --sha <full commit> --out <empty dir outside the repo> --node20 <node 20 executable> [--channel staging|production-candidate]
 //
 // Sources come from `git archive <sha>` (never the working tree, whose ignored
 // cpanel/.env.local points at localhost). The frontend is built twice with the
@@ -18,7 +18,10 @@ import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[index + 1]]], []))
-assert.deepEqual(Object.keys(args).sort(), ['node20', 'out', 'sha'], 'Usage: --sha <commit> --out <empty dir> --node20 <node 20 exe>')
+assert.ok(Object.keys(args).every(key => ['channel', 'node20', 'out', 'sha'].includes(key)), 'Unknown argument')
+assert.ok(args.sha && args.out && args.node20, 'Usage: --sha <commit> --out <empty dir> --node20 <node 20 exe> [--channel staging|production-candidate]')
+const channel = args.channel || 'staging'
+assert.ok(['staging', 'production-candidate'].includes(channel), 'Unsupported release channel')
 const backendRoot = fileURLToPath(new URL('../', import.meta.url))
 const repo = resolve(backendRoot, '..')
 const git = (...a) => execFileSync('git', a, { cwd: repo }).toString().trim()
@@ -99,8 +102,9 @@ try {
   assert.deepEqual([scan.dev_secret_hits, scan.env_files, scan.private_paths, scan.localhost_api, scan.supabase_hosts], [0, 0, 0, 0, 0], JSON.stringify(scan))
 
   // ---- Release metadata and checksums -----------------------------------------
-  const release = { package: 'armada-single-system-staging', release_sha: args.sha, branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
+  const release = { package: `armada-single-system-${channel}`, channel, release_sha: args.sha, branch: git('rev-parse', '--abbrev-ref', 'HEAD'),
     commit_date: git('show', '-s', '--format=%cI', args.sha), built_at: new Date().toISOString(),
+    deployment_targets: { frontend: 'Jakhoster', backend: 'ARMADA-SRV' }, deployment_performed: false,
     build_node: process.version, runtime_node: 'Node 20 (verified with ' + node20 + ')', npm: execFileSync('npm', ['-v'], { shell: true }).toString().trim(),
     frontend: { build: 'vite build --config vite.cpanel.config.ts', env: { VITE_STANDALONE_AUTH: 'true', VITE_API_BASE_URL: '(empty: same-origin /api)' },
       reproducible: true, lock_sha256: sha256(lock) },
