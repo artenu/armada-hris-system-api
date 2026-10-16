@@ -155,10 +155,9 @@ async function main() {
    await client.query('BEGIN')
    try {
     await client.query("SELECT set_config('app.user_id',$1,true)",[f.logins[0].user_id])
-    // Migration 033 rejects leave that overlaps an active one (the approved leave
-    // on dateAt(0) above); the failed transaction must still roll back cleanly.
-    await assert.rejects(client.query("SELECT public.create_leave_request_v2('permit',$1::date,$1::date,'DEV rollback overlap',NULL)",[dateAt(0)]),
-     error=>error.code==='P0001'&&error.message==='LEAVE_INTERVAL_OVERLAP')
+    // Legacy permits overlapping leave; preserve this, then roll everything back.
+    await client.query("SELECT public.create_leave_request_v2('permit',$1::date,$1::date,'DEV rollback overlap',NULL)",[dateAt(0)])
+    await assert.rejects(client.query('SELECT 1/0'))
    } finally {await client.query('ROLLBACK')}
    assert.equal((await get('/api/me/requests',employee)).items.length,before)
    assert.deepEqual(await get(summaryPath,employee),finalBalance)

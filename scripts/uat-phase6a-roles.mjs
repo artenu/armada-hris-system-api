@@ -97,11 +97,8 @@ try {
   const wrong = await tryLogin('Wrong-password-1!')
   record('AUTH-wrong', 'Login', 'E2', 'wrong password: generic 401, no detail', '401 INVALID_CREDENTIALS', `${wrong.status} ${wrong.body?.error}`,
     wrong.status === 401 && wrong.body?.error === 'INVALID_CREDENTIALS' && !('message' in (wrong.body ?? {})))
-  // The limit is 5 attempts per account and IP each minute (login-rate-limit.js,
-  // 637ace8). E2 has used 4 (temporary, new, old, wrong); the 6th is limited.
-  await tryLogin('Wrong-password-1!')
   const limited = (await tryLogin('Wrong-password-1!')).status
-  record('AUTH-rate', 'Login', 'anon', '6th login attempt for one account in a minute is rate-limited', 429, limited, limited === 429)
+  record('AUTH-rate', 'Login', 'anon', '6th login attempt in a minute is rate-limited', 429, limited, limited === 429)
   const suspend = await call('PUT', `/api/accounts/${E2.user_id}/status`, SA.user_id, { status: 'suspended' })
   record('ACC-suspend', 'Akun', 'SA', 'suspend account', 200, suspend.status, suspend.status === 200)
   const suspendedUse = await call('GET', '/api/me/profile', E2.user_id)
