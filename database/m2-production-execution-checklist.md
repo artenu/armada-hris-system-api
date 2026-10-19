@@ -13,9 +13,28 @@ Fixed inputs (approved source snapshots, not re-taken):
   is held in `database/pending/` and is **not** applied).
 - Owner decisions: `m2-decisions-*.json` with `"status": "approved"`.
 
+## Prepared package (2026-10-20, outside Git: `C:\ArmadaSystem\ass-m2-20261019\production-package\`)
+
+| File | Purpose | SHA-256 (ciphertext/file) |
+| --- | --- | --- |
+| `m2-db-kit-1e7ad8a.zip` | Runner + migrations 001–038 + baseline/bootstrap + `pg` modules, from commit `1e7ad8a`; verified against Production's ledger (33/33, baseline marker) | `14402E34…AD37712` |
+| `merge-final-approved-20261020.sql.enc` | Final merge with approved D1–D5: 2,051 inserts, 288 guarded updates, 0 deletes | `9EA0E7DA…D6C6` |
+| `rollback-final-approved-20261020.sql.enc` | Guarded reversal of exactly those rows | `C8BB8933…E9542` |
+| `storage-delta-20261020.tar.enc` + `storage-delta-manifest.json` | 12 Supabase-only files, per-file SHA-256 | `3C89B10C…0F80` |
+| `m2-decisions-approved-20261020.json`, `decisions-applied-final.json`, `simulation-report-final.json`, `package-index.json` | Approval record and evidence (keys and counts only) | see `SHA256SUMS-final-20261020.txt` |
+
+Keys travel separately: `m2-merge-package-20261020.key` (SQL files), `m2-storage-delta-20261020.key`
+(storage delta). The packaged `merge.sql` is valid **only** if Production is still exactly as exported
+on 2026-10-19 23:44 (+07); its guards refuse otherwise. Step 3 decides whether it can be used as is.
+
+**Supabase drift (read-only check 2026-10-20 06:31 +07):** writes after the approved snapshot were
+found (1 new KPI audit row, 3 KPI entry and 1 KPI review update, 1 recruitment profile update, 3
+account rows). Step 1.2 therefore requires the final capture at the freeze unless the owner accepts
+losing those changes.
+
 ## 0. Approvals (all required)
 
-- [ ] Owner decisions D1–D5 approved row by row (approved decision file produced).
+- [x] Owner decisions D1–D5 approved (2026-10-20, `m2-decisions-approved-20261020.json`, 20 rows).
 - [ ] Release commit of `m2-schema-compat-20261020` approved for Production (migrations 034–038 and
       the line-ending-independent checksum runner).
 - [ ] Maintenance window agreed; ASS users informed; rollback owner named.
@@ -28,7 +47,10 @@ Fixed inputs (approved source snapshots, not re-taken):
 1. Stop ASS write traffic (maintenance mode / stop the ASS backend service) — server admin.
 2. Supabase drift check (read-only, build PC): compare current row counts and latest
    `created_at`/`updated_at` for the migrated tables with the snapshot manifest. If anything changed
-   after 10:38:58Z, **stop**: decide between accepting the loss and approving a new snapshot.
+   after 10:38:58Z (it had by 2026-10-20 06:31 +07), take the final Supabase capture now, during the
+   freeze, with `m2-source-snapshot.mjs --write-freeze confirmed` and `m2-storage-backup.mjs`, restore
+   it as `m2_b_<final>`, and use it as the source in step 3; or obtain the owner's written acceptance
+   of losing those changes.
 3. Production: confirm no ASS process is writing (`pg_stat_activity` shows only the admin session).
 
 ## 2. Production safety backup (ARMADA-SRV)
@@ -51,7 +73,11 @@ Get-ChildItem D:\ARMADA_SYSTEM\ASS\production\storage -Recurse -File | Get-FileH
 3. Apply 034–038 to that clone with the M2 rehearsal harness; data fingerprints must be unchanged and
    schema parity PASS (2 intentional differences only).
 4. `node scripts/m2-compare.mjs … --baseline m2_a_baseline --source m2_b_20261019 --production m2_c_<final>_mig038 --label final-<date>`
-5. `node scripts/m2-merge-simulate.mjs … --compare final-<date> --clone m2_e_<final> --label merge-final-<date> --decisions <approved file> --storage-manifest <Supabase storage manifest> --encrypt-with <passphrase file>`
+   If the fresh Production export and the final Supabase source are unchanged from the rehearsed ones
+   (identical counts and row fingerprints), the packaged `merge-final-approved-20261020.sql` may be
+   used; otherwise generate a new one with the same approved decisions:
+5. `node scripts/m2-merge-simulate.mjs … --compare final-<date> --clone m2_e_<final> --label merge-final-<date> --decisions <approved file> --require-approved --storage-manifest <Supabase storage manifest> --encrypt-with <passphrase file>`
+   (the run stops if any approved decision row no longer exists or now collides).
    - [ ] Result PASS, all 11 checks; `decisions.status` = approved; every decision row found
      (the run refuses otherwise); account rows only by decision.
    - [ ] `verify-decisions` PASS (decision columns exact, credentials, roles, permissions, login path,
