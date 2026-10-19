@@ -136,6 +136,26 @@ new logic passes from this PC, a fresh LF checkout and a fresh CRLF checkout.
    simulation and parity checks, copy of the 12 new office-vehicle photos, approved window
    and explicit approval to apply the migrations and `merge.sql` to Production.
 
+## Final database synchronisation preparation (2026-10-20)
+
+- 034 now carries only the DISC/Pauli module check and scoring; the online catalog change (which
+  makes every new test link assign DISC/Pauli) is held in
+  `database/pending/039_recruitment_disc_pauli_catalog.sql`, outside the runner's directory.
+  Re-rehearsed: DEV schema and a fresh Production clone migrate cleanly, data unchanged, parity
+  162/164 (2 intentional), 68-call regression identical, 13/13 smoke tests.
+- The isolated cluster now mirrors Production's runtime role membership (`armada_app_prod` member
+  of `authenticated`), so row-level-security reads are exercised by the regression.
+- `m2-merge-simulate.mjs --decisions <file>` applies owner-approved rows (optionally only named
+  columns) with exact guarded post-images; account rows may change only through decisions.
+- Dry run with the proposed D1–D5 (`merge-dryrun4-20261020`): 2,051 inserts, 288 updates, 1
+  evaluator pair, 0 deletions, 11/11 checks and rollback PASS; decision verification PASS (20/20
+  rows exact, credentials, roles, permissions, login path, leave ledger, payroll tables
+  byte-identical).
+- Storage: 149 references in the merged database, 141 already in Production, 8 from the 12-file
+  delta, 0 missing, no overwrites; all 784 text/JSON columns scanned. The delta package is in the
+  work root's `production-package` folder (outside Git); execution steps are in
+  `m2-production-execution-checklist.md`.
+
 ## Tooling (`scripts/`)
 
 | Script | Phase | Writes |

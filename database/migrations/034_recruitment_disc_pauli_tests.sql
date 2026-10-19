@@ -1,7 +1,10 @@
--- Supabase V21/V22 (2026-10-06/07): DISC and Pauli recruitment test modules.
--- Widens the module check and replaces the online catalog and scoring function
--- with the Supabase versions. Both functions were unchanged in the standalone
--- baseline, so this is the exact Supabase change; existing grants are kept.
+-- Supabase V21/V22 (2026-10-06/07): DISC and Pauli recruitment test modules, data layer.
+-- Widens the module check so DISC/Pauli assignments can be stored and replaces the
+-- scoring function with the Supabase version (unchanged in the standalone baseline, so
+-- this is Supabase's exact change; existing grants are kept). The online catalog is NOT
+-- changed here: generate_hcga_recruitment_test_session_link assigns every catalog module,
+-- and the standalone test runner cannot show DISC/Pauli yet. The catalog change is held in
+-- database/pending/039_recruitment_disc_pauli_catalog.sql until the frontend supports it.
 -- Applied automatically only to local armada_ass_dev; staging/production need approval.
 BEGIN;
 DO $$ BEGIN
@@ -13,20 +16,6 @@ END $$;
 ALTER TABLE public.hcga_recruitment_test_assignments
  DROP CONSTRAINT hcga_recruitment_test_assignments_module_key_check;
 ALTER TABLE public.hcga_recruitment_test_assignments ADD CONSTRAINT hcga_recruitment_test_assignments_module_key_check CHECK ((module_key = ANY (ARRAY['eq'::text, 'gca'::text, 'wpi'::text, 'sta'::text, 'disc'::text, 'pauli'::text])));
-
-CREATE OR REPLACE FUNCTION public.hcga_recruitment_test_online_catalog()
- RETURNS TABLE(module_key text, label text)
- LANGUAGE sql
- IMMUTABLE
-AS $function$
-  values
-    ('eq', 'EQ (Kecerdasan Emosional)'),
-    ('gca', 'Tes Kemampuan Umum (Armada)'),
-    ('wpi', 'Inventori Preferensi Kerja (Armada)'),
-    ('sta', 'Tes Struktur Kemampuan Berpikir (Armada)'),
-    ('disc', 'Profil Gaya Kerja (DISC - Internal)'),
-    ('pauli', 'Tes Pauli (Konsentrasi & Ketelitian)')
-$function$;
 
 CREATE OR REPLACE FUNCTION public.score_hcga_recruitment_test(p_module_key text, p_answers jsonb)
  RETURNS jsonb

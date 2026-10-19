@@ -22,6 +22,7 @@ auth_users_migration.csv
 !/database/baseline/*.sql
 !/database/bootstrap/*.sql
 !/database/migrations/*.sql
+!/database/pending/*.sql
 *.sql.gz
 *.sql.zst
 *.sql.zip

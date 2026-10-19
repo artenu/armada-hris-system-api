@@ -14,7 +14,7 @@ import { ATTACHMENT_COLUMNS, CONFLICTS, tableRule } from './m2-merge-policy.mjs'
 import { fileValues, objectKey } from './production-data-lib.mjs'
 
 const args = parseArgs(process.argv.slice(2), ['--work-root', '--port', '--cluster-id', '--compare', '--clone',
-  '--label', '--triggers', '--storage-manifest', '--encrypt-with'])
+  '--label', '--triggers', '--storage-manifest', '--encrypt-with', '--decisions'])
 const root = await workRoot(args.value('--work-root'))
 const cluster = await isolatedCluster(root, { port: args.value('--port'), clusterId: args.value('--cluster-id') })
 const label = args.value('--label') ?? ''
@@ -71,12 +71,38 @@ const inserts = new Map(), updates = new Map()
 const conflicts = [], review = [], blocked = [], deletions = []
 const preserved = {}
 const add = (map, table, item) => { if (!map.has(table)) map.set(table, []); map.get(table).push(item) }
+
+// Owner decisions: rows held for review or in conflict are applied only when listed here,
+// optionally limited to named columns (e.g. account status without Supabase timestamps).
+// Decisions cannot override unique collisions; every listed row must exist in the comparison.
+const decisionsFile = args.value('--decisions')
+const decisionSet = decisionsFile ? JSON.parse(await readFile(decisionsFile, 'utf8')) : { items: [] }
+const decided = new Map()
+for (const d of decisionSet.items) {
+  if (!/^D\d+$/.test(d.ref ?? '') || !detail[d.table] || !/^\{.*\}$/.test(d.key ?? '') || d.action !== 'apply'
+    || (d.columns && (!Array.isArray(d.columns) || !d.columns.length))) throw new Error(`Invalid decision item ${JSON.stringify(d)}`)
+  if (decided.has(`${d.table}|${d.key}`)) throw new Error(`Duplicate decision for ${d.table} ${d.key}`)
+  decided.set(`${d.table}|${d.key}`, { ...d, used: false })
+}
 for (const [table, info] of Object.entries(detail)) {
   const rule = tableRule(table)
   for (const row of info.rows) {
     const item = { table, k: row.k, class: row.class, flags: row.flags, changed_ab: row.changed_ab,
       changed_ac: row.changed_ac, fp: row.fp }
     const collision = row.flags.some(flag => flag.startsWith('unique_collision'))
+    const decision = decided.get(`${table}|${row.k}`)
+    if (decision) {
+      decision.used = true
+      if (collision && !row.collides_with?.every(x => x.freed_in_source)) throw new Error(`Decision ${decision.ref} cannot override a unique collision: ${table} ${row.k}`)
+      if (['new_source', 'new_both_conflict'].includes(row.class)) {
+        add(inserts, table, { ...item, decision: decision.ref, remap: Boolean(rule.remapIdentity) })
+      } else if (['source_modified', 'both_modified_conflict'].includes(row.class)) {
+        const columns = decision.columns ?? row.changed_ab
+        if (columns.some(c => !row.changed_ab.includes(c))) throw new Error(`Decision ${decision.ref} names a column the source did not change: ${table} ${row.k}`)
+        add(updates, table, { ...item, changed_ab: columns, decision: decision.ref })
+      } else throw new Error(`Decision ${decision.ref} does not apply to class ${row.class}: ${table} ${row.k}`)
+      continue
+    }
     const uncertain = row.flags.includes('uncertain_window')
     const route = (kind, map, extra = {}) => {
       const permission = rule[kind]
@@ -105,6 +131,8 @@ for (const [table, info] of Object.entries(detail)) {
     else preserved[row.class] = (preserved[row.class] ?? 0) + 1
   }
 }
+const unusedDecisions = [...decided.values()].filter(d => !d.used)
+if (unusedDecisions.length) throw new Error(`Decision rows not found in the comparison: ${unusedDecisions.map(d => `${d.ref} ${d.table} ${d.key}`).join('; ')}`)
 
 // Remapped identity rows must not be referenced by any foreign key.
 for (const [table, rows] of inserts) {
@@ -251,12 +279,29 @@ async function fingerprintsOf(client, catalog, table, keys, castToProduction, co
     FROM ${qualifiedName(table)} WHERE ${keyExpr(keyOf(table))} = ANY($1)`, [keys])
   return new Map(rows.map(r => [r.k, r.f]))
 }
-for (const [table, rows] of [...inserts, ...updates]) {
+// Expected post-image of an update: the Production row with exactly the changed columns replaced
+// by the source values (rendered by PostgreSQL in Production types). This stays exact when an
+// owner decision applies only some of the source's changes to a row Production also changed.
+async function postImageOf(table, row) {
+  const exprs = guardColumns(table).map(c => {
+    const column = pcols.get(table).get(c)
+    if (!row.changed_ab.includes(c)) return valueExpr(column)
+    const value = row.values[c] == null ? `NULL::${column.type}` : `${quoteLiteral(row.values[c])}::${column.type}`
+    return column.base === 'json' ? `((${value})::jsonb)::text` : `(${value})::text`
+  })
+  const { rows: [r] } = await prod.query(`SELECT ${fingerprintExpr(exprs)} AS f FROM ${qualifiedName(table)}
+    WHERE ${keyExpr(keyOf(table))} = $1`, [row.k])
+  return r.f
+}
+for (const [table, rows] of inserts) {
   const post = await fingerprintsOf(source, scols, table, rows.map(r => r.k), true)
-  const pre = updates.get(table) === rows ? await fingerprintsOf(prod, pcols, table, rows.map(r => r.k), false) : null
+  for (const row of rows) row.postFp = post.get(row.k)
+}
+for (const [table, rows] of updates) {
+  const pre = await fingerprintsOf(prod, pcols, table, rows.map(r => r.k), false)
   for (const row of rows) {
-    row.postFp = post.get(row.k)
-    if (pre) row.preFp = pre.get(row.k)
+    row.preFp = pre.get(row.k)
+    row.postFp = await postImageOf(table, row)
   }
 }
 
@@ -373,6 +418,9 @@ await writeFile(join(outDir, 'conflicts.json'), JSON.stringify(strip(conflicts),
 await writeFile(join(outDir, 'review.json'), JSON.stringify(strip(review), null, 1), { flag: 'wx' })
 await writeFile(join(outDir, 'policy-blocked.json'), JSON.stringify(strip(blocked), null, 1), { flag: 'wx' })
 await writeFile(join(outDir, 'deletions-not-applied.json'), JSON.stringify(strip(deletions), null, 1), { flag: 'wx' })
+const appliedDecisions = [...inserts, ...updates].flatMap(([table, rows]) => rows.filter(r => r.decision)
+  .map(r => ({ ref: r.decision, table, k: r.k, action: inserts.get(table)?.includes(r) ? 'insert' : 'update', columns: inserts.get(table)?.includes(r) ? null : r.changed_ab })))
+await writeFile(join(outDir, 'decisions-applied.json'), JSON.stringify({ source: decisionsFile ?? null, status: decisionSet.status ?? null, items: appliedDecisions }, null, 1), { flag: 'wx' })
 
 // ---------------------------------------------------------------- simulation
 async function psql(database, file) {
@@ -386,6 +434,8 @@ const report = { label, compare: compareLabel, generated_at: new Date().toISOStr
     remapped: Object.fromEntries(order.map(t => [t, inserts.get(t).filter(r => r.remap).length]).filter(([, n]) => n)),
     updates: Object.fromEntries([...updates].map(([t, rows]) => [t, rows.length])),
     replacement_pairs: [...inserts.values()].flat().filter(r => r.replaces).length,
+    decisions: { file: decisionsFile ?? null, status: decisionSet.status ?? null,
+      applied: appliedDecisions.reduce((sum, d) => ({ ...sum, [d.ref]: (sum[d.ref] ?? 0) + 1 }), {}) },
     conflicts: conflicts.length, review: review.length, policy_blocked: blocked.length,
     deletions_not_applied: deletions.length, preserved, user_triggers_disabled_during_merge: disable.length },
   conflicts_by_table: conflicts.reduce((sum, c) => ({ ...sum, [c.table]: (sum[c.table] ?? 0) + 1 }), {}),
@@ -495,8 +545,10 @@ if (applied.ok) {
     && !domain.disabled_fk_triggers && domain.negative_leave_balances <= baselineDomain.negative_leave_balances, domain)
   const triggerState = (await merged.query(TRIGGERS)).rows
   check('trigger_state_restored', JSON.stringify(triggerState) === JSON.stringify(triggers), { user_triggers: triggers.length })
-  check('accounts_and_credentials_untouched', !inserts.has('auth.users') && !updates.has('auth.users')
-    && !updates.has('public.user_roles') && !inserts.has('public.user_roles'), {})
+  // Accounts, profiles and role grants change only through listed owner decisions.
+  const accountRows = ['auth.users', 'public.app_users', 'public.user_roles'].flatMap(t => [...(inserts.get(t) ?? []), ...(updates.get(t) ?? [])])
+  check('accounts_and_credentials_only_by_decision', accountRows.every(r => r.decision), { account_rows: accountRows.length,
+    by_decision: accountRows.filter(r => r.decision).length })
 
   // 5. Attachments referenced by planned rows must exist in the downloaded source storage.
   const manifestPath = args.value('--storage-manifest')
