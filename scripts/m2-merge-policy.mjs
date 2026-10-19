@@ -30,8 +30,16 @@ const rules = new Map([
   ['public.payroll_employee_period_controls', { insert: 'auto', update: 'review', reason: 'payroll inputs' }],
   ['public.payroll_access_control', { insert: 'never', update: 'never', reason: 'Production payroll PIN/access' }],
   ['public.payroll_policies', { insert: 'review', update: 'review', reason: 'payroll configuration' }],
-  ['public.employee_compensations', { insert: 'auto', update: 'review', reason: 'compensation history' }],
-  ['public.employee_leave_balances', { insert: 'auto', update: 'review', reason: 'balances derive from the leave ledger' }],
+  // Payroll inputs and leave balances are owner decisions, never applied automatically.
+  ['public.employee_compensations', { insert: 'review', update: 'review', reason: 'payroll input: compensation (owner approval)' }],
+  ['public.employee_loans', { insert: 'review', update: 'review', reason: 'payroll input: loan (owner approval)' }],
+  ['public.employee_loan_installments', { insert: 'review', update: 'review', reason: 'payroll input: loan (owner approval)' }],
+  ['public.employee_deposit_accounts', { insert: 'review', update: 'review', reason: 'payroll input: deposit account (owner approval)' }],
+  ['public.employee_deposit_ledger', { insert: 'review', update: 'review', reason: 'payroll input: deposit account (owner approval)' }],
+  ['public.employee_leave_balances', { insert: 'review', update: 'review', reason: 'leave balance (owner approval)' }],
+  // Employee status changes drive account status (offboarding); decide them together with the account.
+  ['public.employees', { insert: 'auto', update: 'auto', reviewColumns: ['status', 'inactive_date', 'lifecycle_status',
+    'separation_effective_date'], reviewReason: 'employee status/offboarding, decided with the linked account status' }],
   ...appendOnlyLogs.map(table => [table, { insert: 'auto', update: 'never', remapIdentity: true,
     reason: 'append-only history; Production entries are preserved' }])
 ])

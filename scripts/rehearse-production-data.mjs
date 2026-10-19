@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import bcrypt from 'bcrypt'
 import pg from 'pg'
-import { productionMigrations, sha256 } from './production-migrations.mjs'
+import { baselineHashes, ledgerMatches, productionMigrations } from './production-migrations.mjs'
 import { archiveRowCounts, archiveTables, cents, fileValues, objectKey, parseCsv } from './production-data-lib.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -224,14 +224,14 @@ try {
     await db.query('GRANT authenticated TO armada_app_prod')
     await db.query('GRANT USAGE ON SCHEMA public, auth, app_context, extensions TO armada_app_prod')
   }
-  const baselineHash = sha256(await readFile(join(root, 'database/baseline/000_full_schema.sql'), 'utf8'))
+  const baseline = baselineHashes(await readFile(join(root, 'database/baseline/000_full_schema.sql'), 'utf8'))
   const { rows: [marker] } = await db.query('SELECT baseline_sha256 FROM public.ass_database_bootstrap WHERE singleton=true')
-  if (marker?.baseline_sha256 !== baselineHash) throw new Error('Schema baseline marker mismatch')
+  if (!baseline.accepted.includes(marker?.baseline_sha256)) throw new Error('Schema baseline marker mismatch')
   const history = (await db.query('SELECT filename,source_sha256,execution_sha256 FROM public.ass_migration_history')).rows
   const migrations = await productionMigrations()
   const historyMap = new Map(history.map(row => [row.filename, row]))
-  if (historyMap.size !== 33 || migrations.some(file => historyMap.get(file.filename)?.source_sha256 !== file.sourceHash
-    || historyMap.get(file.filename)?.execution_sha256 !== file.executionHash)) {
+  // The pinned rehearsal schema carries 001-033; later repository migrations are not part of it.
+  if (historyMap.size < 33 || migrations.slice(0, historyMap.size).some(file => !ledgerMatches(file, historyMap.get(file.filename)))) {
     throw new Error('Schema migration ledger differs from 001-033')
   }
 

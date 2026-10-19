@@ -3,7 +3,8 @@
 Status on 2026-10-20 (build PC `DESKTOP-OOMI131`): Supabase database and storage
 backed up and restore-tested; Production snapshot compared; standalone migrations
 034–038 written and rehearsed; **dry-run merge on an isolated Production clone
-PASSED**. Production cutover: **NO** — see "Blockers before cutover".
+PASSED**. Checksum verification is line-ending independent. Production cutover: **NO** — see
+"Blockers before cutover".
 
 Nothing in M2 touched Supabase data, ASS Production (ARMADA-SRV, port 55442),
 ATMS, Windows services, PM2 or nginx. All work used a disposable PostgreSQL 17
@@ -90,29 +91,50 @@ payroll, assessment, dashboard, fleet) identical apart from the added fields; 13
 tests of new behaviour pass. Backend suite: 322/323 (one test needs the shared DEV
 database on port 5432).
 
-Dry-run merge (`merge-dryrun2-20261020`, isolated clone): 2,043 inserts (identity rows
-remapped), 282 guarded updates, 1 evaluator replacement pair, 0 deletions; all 11
-validations and the rollback PASS. Planner fixes made for this: evaluator end-then-
-replace pairing, row-level (not table-level) insert ordering, and new-column values.
+Backend suite: 324/325 after the checksum change (the remaining test needs the shared DEV
+database on port 5432).
+
+Dry-run merge (`merge-dryrun3-20261020`, isolated clone, owner decisions held out):
+2,039 inserts (identity rows remapped), 278 guarded updates, 1 evaluator replacement
+pair, 0 deletions; all 11 validations and the rollback PASS. 16 conflicts, 20 review
+items and 20 policy-kept rows are listed in the decision report. Re-scoring the 122
+imported completed recruitment tests gives identical results (DISC 16, Pauli 13).
+Planner fixes: evaluator end-then-replace pairing, row-level insert ordering, values in
+new columns, and holding payroll inputs, leave balances and employee offboarding for
+owner decisions.
+
+## Migration checksum verification (2026-10-20)
+
+`production-migrations.mjs` normalizes CRLF to LF before hashing and executing migrations
+and the baseline; new ledger rows record the LF hash. Existing ledger rows and the
+bootstrap marker (recorded from this PC's mixed CRLF/LF checkout) are accepted only for the
+LF or CRLF rendering of the identical content (`ledgerMatches`, `baselineHashes`); any other
+change still fails. Verified against Production's real ledger (33 rows + marker) and the
+migrated clone (38 rows): the previous logic fails from fresh LF and CRLF checkouts, the
+new logic passes from this PC, a fresh LF checkout and a fresh CRLF checkout.
+
+## Decisions and integration work
+
+- Decision report (names, outside Git): `C:ArmadaSystemass-m2-20261019eportsm2-decision-report-20261020.md`.
+  D1 offboarding (account + employee together), D2 two Supabase password changes,
+  D3 two new Supabase accounts, D4 leave balances (2 updates, 2 new rows), D5 one
+  compensation record, one loan, three deposit-account status changes. 14 conflicts are
+  timestamp-only (keep Production).
+- Integration gaps, reuse and plan: `m2-cutover-readiness.md`.
 
 ## Blockers before cutover
 
-1. Business decisions: 16 account conflicts (13 timestamp-only; 1 status change; 1
-   first-login change; 1 sign-in), 2 Supabase password changes, 2 new Supabase
-   accounts with roles, 2 leave-balance updates held for review, 6 Supabase
-   notification read marks (policy keeps Production).
-2. Standalone frontend has no DISC/Pauli runner (10 pending assignments) and no UI
-   for employee assessment, interview schedule/notes or vehicle backfill.
-3. Final capture under a write freeze on Supabase and Production, re-run of the
-   comparison and simulation, copy of the 12 new office-vehicle photos, approved
-   window and explicit approval to apply 034–038 and `merge.sql` to Production.
-4. Migration hashes depend on the checkout's line endings. Production's ledger and
-   baseline marker match this build PC's working tree, where `000_full_schema.sql`
-   and migrations 001–005 are CRLF and 006–038 are LF, while Git stores LF and
-   `core.autocrlf=true` with no `.gitattributes`. A different checkout would fail the
-   runner's checksum check. Decide before release: build packages only from a
-   verified working tree, or hash with normalized line endings (runner change).
-   Do not add `eol` attributes without that decision; it would break 001–005.
+1. Owner decisions D1–D5 (none are applied automatically).
+2. Migration 034 adds DISC/Pauli to the online catalog, which the existing test-link
+   function assigns to every new candidate; the standalone runner cannot show them. Move
+   the catalog change into a migration released with the runner (P0).
+3. Pauli submissions exceed the backend's 300-answer limit (P0); DISC statement texts
+   (`DISC_ITEMS`) must be obtained from the Supabase frontend source or HCGA.
+4. Standalone UI for DISC/Pauli (5 candidates pending) and interview schedule/notes (P1);
+   sign-off to defer vehicle backfill (unused) and employee assessment (all cancelled).
+5. Final capture under a write freeze on Supabase and Production, re-run of comparison,
+   simulation and parity checks, copy of the 12 new office-vehicle photos, approved window
+   and explicit approval to apply the migrations and `merge.sql` to Production.
 
 ## Tooling (`scripts/`)
 

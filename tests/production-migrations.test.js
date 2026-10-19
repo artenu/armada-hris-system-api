@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { prepareProductionMigration, productionMigrations } from '../scripts/production-migrations.mjs'
+import { baselineHashes, ledgerMatches, prepareProductionMigration, productionMigrations, sha256 }
+  from '../scripts/production-migrations.mjs'
 
 describe('production migration preparation', () => {
   it('covers the ordered source migrations through 038 without modifying source', async () => {
@@ -31,6 +32,33 @@ describe('production migration preparation', () => {
       expect(file.sql).toContain("current_database() <> 'armada_ass_prod'")
       expect(file.sql).not.toContain("current_database() NOT IN ('armada_ass_dev','armada_ass_staging')")
     }
+  })
+
+  it('verifies migration content independently of CRLF/LF checkouts without accepting other changes', () => {
+    const lf = "-- note\nBEGIN;\nDO $$ BEGIN IF current_database()<>'armada_ass_dev' THEN RAISE EXCEPTION 'x'; END IF; END $$;\nSELECT 1;\nCOMMIT;\n"
+    const crlf = lf.replace(/\n/g, '\r\n')
+    const [a, b] = [prepareProductionMigration('010_x.sql', lf), prepareProductionMigration('010_x.sql', crlf)]
+    expect(b.sourceHash).toBe(a.sourceHash)
+    expect(b.executionHash).toBe(a.executionHash)
+    expect(b.sql).toBe(a.sql)
+    expect(a.sql).not.toContain('\r')
+    // Ledger rows written from either raw checkout stay valid for the same content.
+    expect(ledgerMatches(a, { source_sha256: sha256(crlf), execution_sha256: a.acceptedExecutionHashes[1] })).toBe(true)
+    expect(ledgerMatches(a, { source_sha256: sha256(lf), execution_sha256: a.executionHash })).toBe(true)
+    // A one-character change is still rejected in both renderings, as is a mixed-up pair.
+    const changed = prepareProductionMigration('010_x.sql', lf.replace('SELECT 1', 'SELECT 2'))
+    expect(ledgerMatches(a, { source_sha256: changed.sourceHash, execution_sha256: changed.executionHash })).toBe(false)
+    expect(ledgerMatches(a, { source_sha256: changed.acceptedSourceHashes[1], execution_sha256: a.executionHash })).toBe(false)
+    expect(ledgerMatches(a, { source_sha256: a.sourceHash, execution_sha256: changed.executionHash })).toBe(false)
+    expect(ledgerMatches(a, undefined)).toBe(false)
+  })
+
+  it('accepts the baseline marker for either rendering of the same baseline only', () => {
+    const text = 'CREATE TABLE a(id int);\nCREATE TABLE b(id int);\n'
+    const { recorded, accepted } = baselineHashes(text.replace(/\n/g, '\r\n'))
+    expect(recorded).toBe(sha256(text))
+    expect(accepted).toContain(sha256(text.replace(/\n/g, '\r\n')))
+    expect(accepted).not.toContain(sha256(text.replace('b(', 'c(')))
   })
 
   it('rejects another database name and write requests without --execute before connecting', () => {

@@ -2,7 +2,7 @@ import pg from 'pg'
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { productionMigrations, sha256 } from './production-migrations.mjs'
+import { baselineHashes, canonicalText, ledgerMatches, productionMigrations } from './production-migrations.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
@@ -34,7 +34,7 @@ if (['bootstrap', 'migrate'].includes(phase) && !execute) throw new Error('--exe
 
 const migrations = await productionMigrations()
 const baselineSql = await readFile(`${root}database/baseline/000_full_schema.sql`, 'utf8')
-const baselineHash = sha256(baselineSql)
+const baseline = baselineHashes(baselineSql)
 if (phase === 'plan') {
   console.log(JSON.stringify({ target: 'armada_ass_prod', runtimeRole: 'armada_app_prod',
     migrations: migrations.map(({ filename, sourceHash }) => ({ filename, sourceHash })) }, null, 2))
@@ -56,12 +56,14 @@ async function connect(database) {
   } catch (error) { await client.end(); throw error }
 }
 
-async function runPsql(filename) {
+// The baseline is executed from its canonical (LF) text so the result never depends on checkout line endings.
+async function runPsql(sqlText) {
   const bin = process.env.PSQL_BIN || 'psql'
   await new Promise((resolve, reject) => {
     const child = spawn(bin, ['-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-h', host,
-      '-p', String(port), '-U', 'postgres', '-d', target, '-f', filename],
-    { stdio: 'inherit', env: process.env })
+      '-p', String(port), '-U', 'postgres', '-d', target, '-f', '-'],
+    { stdio: ['pipe', 'inherit', 'inherit'], env: process.env })
+    child.stdin.end(sqlText)
     child.on('error', reject)
     child.on('exit', code => code === 0 ? resolve() : reject(new Error(`psql failed with exit ${code}`)))
   })
@@ -83,7 +85,7 @@ async function bootstrap() {
   } finally { await admin.end() }
   const db = await connect(target)
   await db.end()
-  await runPsql(`${root}database/baseline/000_full_schema.sql`)
+  await runPsql(canonicalText(baselineSql))
   const runtime = await connect(target)
   try {
     await runtime.query(await readFile(`${root}database/bootstrap/002_production_runtime_role.sql`, 'utf8'))
@@ -91,7 +93,7 @@ async function bootstrap() {
       singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
       baseline_sha256 text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`)
     await runtime.query('REVOKE ALL ON public.ass_database_bootstrap FROM PUBLIC')
-    await runtime.query('INSERT INTO public.ass_database_bootstrap(baseline_sha256) VALUES($1)', [baselineHash])
+    await runtime.query('INSERT INTO public.ass_database_bootstrap(baseline_sha256) VALUES($1)', [baseline.recorded])
   }
   finally { await runtime.end() }
   console.log('Production schema bootstrapped; runtime password must be set interactively before application use')
@@ -107,7 +109,7 @@ async function assertBootstrap(client) {
   const { rows: [table] } = await client.query("SELECT to_regclass('public.ass_database_bootstrap') AS name")
   if (!table.name) throw new Error('Production bootstrap marker missing; untracked database refused')
   const { rows: [marker] } = await client.query('SELECT baseline_sha256 FROM public.ass_database_bootstrap WHERE singleton=true')
-  if (marker?.baseline_sha256 !== baselineHash) throw new Error('Production baseline checksum mismatch')
+  if (!baseline.accepted.includes(marker?.baseline_sha256)) throw new Error('Production baseline checksum mismatch')
 }
 
 async function migrate() {
@@ -126,7 +128,7 @@ async function migrate() {
     for (const migration of migrations) {
       const applied = existing.get(migration.filename)
       if (applied) {
-        if (applied.source_sha256 !== migration.sourceHash || applied.execution_sha256 !== migration.executionHash) {
+        if (!ledgerMatches(migration, applied)) {
           throw new Error(`${migration.filename}: applied checksum differs from source`)
         }
         console.log(`SKIP ${migration.filename}`)
@@ -152,8 +154,7 @@ async function verify() {
   try {
     await assertBootstrap(client)
     const applied = new Map((await history(client)).map(row => [row.filename, row]))
-    const mismatched = migrations.filter(m => applied.get(m.filename)?.source_sha256 !== m.sourceHash
-      || applied.get(m.filename)?.execution_sha256 !== m.executionHash).map(m => m.filename)
+    const mismatched = migrations.filter(m => !ledgerMatches(m, applied.get(m.filename))).map(m => m.filename)
     const { rows: [rights] } = await client.query(`SELECT
       pg_has_role('armada_app_prod','authenticated','MEMBER') AS authenticated,
       (SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole

@@ -9,7 +9,32 @@ const stagingGuard = /current_database\(\)\s*NOT IN\s*\(\s*'armada_ass_dev'\s*,\
 
 export const sha256 = value => createHash('sha256').update(value).digest('hex')
 
+// Line endings are normalized to LF before hashing and execution, so the same migration
+// content verifies and runs identically from any checkout (Git stores LF; core.autocrlf
+// may write CRLF). Ledger rows recorded earlier hold hashes of the checkout's raw bytes;
+// they stay valid only for the LF or CRLF rendering of exactly this content, so any other
+// change to a migration is still rejected.
+export const canonicalText = text => text.replace(/\r\n/g, '\n')
+const crlfText = text => canonicalText(text).replace(/\n/g, '\r\n')
+
+export function baselineHashes(text) {
+  return { recorded: sha256(canonicalText(text)), accepted: [sha256(canonicalText(text)), sha256(crlfText(text))] }
+}
+
+export const ledgerMatches = (migration, row) => Boolean(row)
+  && migration.acceptedSourceHashes.includes(row.source_sha256)
+  && migration.acceptedExecutionHashes.includes(row.execution_sha256)
+
 export function prepareProductionMigration(filename, source) {
+  const canonical = canonicalText(source)
+  const legacy = crlfText(source)
+  const sql = transformForProduction(filename, canonical)
+  return { filename, sourceHash: sha256(canonical), executionHash: sha256(sql), sql,
+    acceptedSourceHashes: [sha256(canonical), sha256(legacy)],
+    acceptedExecutionHashes: [sha256(sql), sha256(transformForProduction(filename, legacy))] }
+}
+
+function transformForProduction(filename, source) {
   if (!/^\d{3}_[a-z0-9_]+\.sql$/.test(filename)) throw new Error(`Invalid migration filename: ${filename}`)
   let sql = source
   const guarded = Number(filename.slice(0, 3)) >= 6
@@ -29,7 +54,7 @@ export function prepareProductionMigration(filename, source) {
     throw new Error(`${filename}: unsupported transaction structure`)
   }
   if (begin.length === 1) sql = sql.replace(/^BEGIN;\s*$/m, '').replace(/^COMMIT;\s*$/m, '')
-  return { filename, sourceHash: sha256(source), executionHash: sha256(sql), sql }
+  return sql
 }
 
 export async function productionMigrations() {

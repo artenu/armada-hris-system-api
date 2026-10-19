@@ -83,6 +83,7 @@ for (const [table, info] of Object.entries(detail)) {
       if (permission === 'never') blocked.push({ ...item, reason: rule.reason })
       else if (permission === 'review') review.push({ ...item, reason: rule.reason })
       else if (uncertain) review.push({ ...item, reason: 'touched inside the inconsistent baseline window' })
+      else if (kind === 'update' && rule.reviewColumns?.some(c => item.changed_ab?.includes(c))) review.push({ ...item, reason: rule.reviewReason })
       else add(map, table, { ...item, ...extra, remap: kind === 'insert' && Boolean(rule.remapIdentity) })
     }
     if (row.class === 'new_source') {
