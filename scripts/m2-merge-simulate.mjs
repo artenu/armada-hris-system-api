@@ -14,7 +14,7 @@ import { ATTACHMENT_COLUMNS, CONFLICTS, tableRule } from './m2-merge-policy.mjs'
 import { fileValues, objectKey } from './production-data-lib.mjs'
 
 const args = parseArgs(process.argv.slice(2), ['--work-root', '--port', '--cluster-id', '--compare', '--clone',
-  '--label', '--triggers', '--storage-manifest', '--encrypt-with', '--decisions'])
+  '--label', '--triggers', '--storage-manifest', '--encrypt-with', '--decisions'], ['--require-approved'])
 const root = await workRoot(args.value('--work-root'))
 const cluster = await isolatedCluster(root, { port: args.value('--port'), clusterId: args.value('--cluster-id') })
 const label = args.value('--label') ?? ''
@@ -77,6 +77,10 @@ const add = (map, table, item) => { if (!map.has(table)) map.set(table, []); map
 // Decisions cannot override unique collisions; every listed row must exist in the comparison.
 const decisionsFile = args.value('--decisions')
 const decisionSet = decisionsFile ? JSON.parse(await readFile(decisionsFile, 'utf8')) : { items: [] }
+// A final (deployable) plan may only be built from an approved decision file.
+if (args.flag('--require-approved') && (decisionSet.status !== 'approved' || !decisionSet.approval?.approved_by)) {
+  throw new Error('--require-approved: decision file is not approved')
+}
 const decided = new Map()
 for (const d of decisionSet.items) {
   if (!/^D\d+$/.test(d.ref ?? '') || !detail[d.table] || !/^\{.*\}$/.test(d.key ?? '') || d.action !== 'apply'
