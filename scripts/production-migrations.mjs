@@ -34,8 +34,8 @@ export function prepareProductionMigration(filename, source) {
 
 export async function productionMigrations() {
   const filenames = (await readdir(migrationsDir)).filter(name => /^\d{3}_[a-z0-9_]+\.sql$/.test(name)).sort()
-  if (filenames.length !== 33 || filenames.some((name, index) => Number(name.slice(0, 3)) !== index + 1)) {
-    throw new Error('Expected migrations 001 through 033')
+  if (filenames.length < 33 || filenames.some((name, index) => Number(name.slice(0, 3)) !== index + 1)) {
+    throw new Error('Expected contiguous migrations from 001 (at least through 033)')
   }
   return Promise.all(filenames.map(async filename =>
     prepareProductionMigration(filename, await readFile(join(migrationsDir, filename), 'utf8'))))
