@@ -64,6 +64,11 @@ export const documentStatusSchema = z.object({ status: z.enum(['lengkap', 'belum
 export const interviewSchema = z.object({ interview_date: optionalDate, hcga_interviewer_id: optionalUuid, user_interviewer_id: optionalUuid }).strict()
 export const scoreSchema = z.object({ score: z.number().int().min(1).max(5).nullable(), evidence_text: optionalText(5000) }).strict()
 export const finalizeSchema = z.object({ recommendation: z.enum(['direkomendasikan', 'dipertimbangkan_ulang', 'tidak_direkomendasikan']), followup_note: optionalText(5000) }).strict()
+export const interviewScheduleSchema = z.object({
+  jenis: z.enum(['test', 'wawancara']), date, time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), mode: z.enum(['online', 'offline'])
+}).strict()
+export const interviewOutcomeSchema = z.object({ outcome: z.enum(['selesai', 'tidak_hadir']) }).strict()
+export const interviewHrNotesSchema = z.object({ hr_notes: optionalText(5000) }).strict()
 export const interviewLetterSchema = z.object({
   test_type: optionalText(200), schedule_at: timestamp.nullable().optional().transform(value => value ?? null),
   timezone_label: optionalText(20), location_or_link: optionalText(1000), hcga_contact: optionalText(200),
@@ -85,5 +90,5 @@ export const recruitSchema = z.object({
 }).strict()
 export const answersSchema = z.object({
   answers: z.record(z.string().regex(/^[a-z]{2,16}-[A-Za-z0-9-]{1,24}$/), z.union([z.number().int().min(-10).max(10), z.string().max(10)]))
-    .refine(value => Object.keys(value).length <= 300)
+    .refine(value => Object.keys(value).length <= 1160)
 }).strict()

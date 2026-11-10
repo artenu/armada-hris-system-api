@@ -143,6 +143,82 @@ describe('Phase 2 API boundary', () => {
     expect((await app.inject({ method: 'POST', url: `/api/public/candidate/tests/${token}/modules/eq`, payload: { answers: { 'eq-1': 4 }, candidate_id: id } })).statusCode).toBe(400)
   })
 
+  it('accepts Pauli answer volume without raising other module limits', async () => {
+    db.result = { done: true, next_module_key: null }
+    const answers = Object.fromEntries(Array.from({ length: 1160 }, (_, i) => [`pauli-${Math.floor(i / 29)}-${i % 29}`, i % 10]))
+    const pauli = await app.inject({ method: 'POST', url: `/api/public/candidate/tests/${token}/modules/pauli`, payload: { answers } })
+    expect(pauli.statusCode).toBe(200)
+    expect(JSON.parse(sqlCalls()[0][1][2])).toEqual(answers)
+
+    db.calls = []
+    const tooManyPauli = await app.inject({ method: 'POST', url: `/api/public/candidate/tests/${token}/modules/pauli`,
+      payload: { answers: { ...answers, 'pauli-40-0': 1 } } })
+    expect(tooManyPauli.statusCode).toBe(400)
+    expect(sqlCalls()).toHaveLength(0)
+
+    db.calls = []
+    const otherAnswers = Object.fromEntries(Array.from({ length: 301 }, (_, i) => [`eq-${i + 1}`, 1]))
+    const other = await app.inject({ method: 'POST', url: `/api/public/candidate/tests/${token}/modules/eq`, payload: { answers: otherAnswers } })
+    expect(other.statusCode).toBe(400)
+    expect(sqlCalls()).toHaveLength(0)
+  })
+
+  it('restricts interview scheduling and HR notes to HCGA and validates fixed SQL arguments', async () => {
+    db.viewer = hcgaViewer
+    const headers = auth()
+    const schedule = await app.inject({ method: 'PUT', url: `/api/recruitment/candidates/${id}/interview-schedule`, headers,
+      payload: { jenis: 'wawancara', date: '2026-11-12', time: '09:30', mode: 'online' } })
+    expect(schedule.statusCode).toBe(200)
+    expect(sqlCalls()[0]).toEqual([
+      'SELECT public.set_hcga_recruitment_interview_schedule($1::uuid,$2::text,$3::date,$4::time,$5::text) AS result',
+      [id, 'wawancara', '2026-11-12', '09:30', 'online']
+    ])
+    db.calls = []
+    const outcome = await app.inject({ method: 'PUT', url: `/api/recruitment/candidates/${id}/interview-outcome`, headers, payload: { outcome: 'tidak_hadir' } })
+    expect(outcome.statusCode).toBe(200)
+    expect(sqlCalls()[0][1]).toEqual([id, 'tidak_hadir'])
+    db.calls = []
+    const notes = await app.inject({ method: 'PUT', url: `/api/recruitment/interviews/${id}/hr-notes`, headers, payload: { hr_notes: 'Hubungi lagi' } })
+    expect(notes.statusCode).toBe(200)
+    expect(sqlCalls()[0][1]).toEqual([id, 'Hubungi lagi'])
+    db.calls = []
+    const invalid = await app.inject({ method: 'PUT', url: `/api/recruitment/candidates/${id}/interview-schedule`, headers,
+      payload: { jenis: 'wawancara', date: '2026-11-12', time: '25:30', mode: 'online' } })
+    expect(invalid.statusCode).toBe(400)
+    expect(sqlCalls()).toHaveLength(0)
+    db.viewer = employee
+    const forbidden = await app.inject({ method: 'PUT', url: `/api/recruitment/interviews/${id}/hr-notes`, headers, payload: { hr_notes: 'No' } })
+    expect(forbidden.statusCode).toBe(403)
+    expect(sqlCalls()).toHaveLength(0)
+  })
+
+  it('exposes the interview schedule to authorized viewers only', async () => {
+    db.viewer = hcgaViewer
+    db.result = [{ candidate_id: id, candidate_name: 'DEV', interview_date: '2026-11-12' }]
+    const response = await app.inject({ method: 'GET', url: '/api/recruitment/interview-schedule', headers: auth() })
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual(db.result)
+    expect(sqlCalls()[0][0]).toBe('SELECT public.get_hcga_recruitment_interview_schedule() AS result')
+  })
+
+  it('lets the director read the interview schedule but not change schedule, outcome or HR notes', async () => {
+    db.viewer = { employee_id: other, hcga: false, director: true, super_admin: false }
+    db.result = []
+    const read = await app.inject({ method: 'GET', url: '/api/recruitment/interview-schedule', headers: auth() })
+    expect(read.statusCode).toBe(200)
+    db.calls = []
+    const writes = [
+      ['PUT', `/api/recruitment/candidates/${id}/interview-schedule`, { jenis: 'wawancara', date: '2026-11-12', time: '09:30', mode: 'online' }],
+      ['PUT', `/api/recruitment/candidates/${id}/interview-outcome`, { outcome: 'selesai' }],
+      ['PUT', `/api/recruitment/interviews/${id}/hr-notes`, { hr_notes: 'Catatan' }]
+    ]
+    for (const [method, url, payload] of writes) {
+      const response = await app.inject({ method, url, headers: auth(), payload })
+      expect(response.statusCode).toBe(403)
+    }
+    expect(sqlCalls()).toHaveLength(0)
+  })
+
   it('limits the self inventory view to the caller even for HCGA', async () => {
     db.viewer = hcgaViewer
     db.result = { admin: true, me: { id: other }, employees: [{ id }], assets: [{ id }], handovers: [{ employee_id: id }], my_items: [{ asset_id: id }],

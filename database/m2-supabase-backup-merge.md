@@ -140,7 +140,7 @@ new logic passes from this PC, a fresh LF checkout and a fresh CRLF checkout.
 
 - 034 now carries only the DISC/Pauli module check and scoring; the online catalog change (which
   makes every new test link assign DISC/Pauli) is held in
-  `database/pending/039_recruitment_disc_pauli_catalog.sql`, outside the runner's directory.
+  `database/pending/040_recruitment_disc_pauli_catalog.sql`, outside the runner's directory.
   Re-rehearsed: DEV schema and a fresh Production clone migrate cleanly, data unchanged, parity
   162/164 (2 intentional), 68-call regression identical, 13/13 smoke tests.
 - The isolated cluster now mirrors Production's runtime role membership (`armada_app_prod` member

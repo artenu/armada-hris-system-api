@@ -1,5 +1,6 @@
 import { call as defaultCall } from './recruitment.repository.js'
 import { PROFILE_FIELDS, PROFILE_FIELD_NAMES } from './recruitment.schema.js'
+import { LoginError } from '../auth/auth.service.js'
 
 const json = value => JSON.stringify(value)
 const profileValues = body => PROFILE_FIELDS.map(([name, cast]) => cast === 'jsonb' ? json(body[name]) : body[name])
@@ -34,6 +35,10 @@ export function recruitmentService(call = defaultCall) {
     updateInterview: async ({ client, params, body }) => ({ id: await call(client, 'saveInterview', [params.id, null, body.interview_date, body.hcga_interviewer_id, body.user_interviewer_id]) }),
     saveScore: ({ client, params, body }) => call(client, 'saveScore', [params.id, body.score, body.evidence_text]),
     finalizeInterview: ({ client, params, body }) => call(client, 'finalizeInterview', [params.id, body.recommendation, body.followup_note]),
+    interviewSchedule: ({ client }) => call(client, 'interviewSchedule'),
+    setInterviewSchedule: ({ client, params, body }) => call(client, 'setInterviewSchedule', [params.id, body.jenis, body.date, body.time, body.mode]),
+    setInterviewOutcome: ({ client, params, body }) => call(client, 'setInterviewOutcome', [params.id, body.outcome]),
+    saveInterviewHrNotes: ({ client, params, body }) => call(client, 'saveInterviewHrNotes', [params.id, body.hr_notes]),
     interviewLetter: ({ client, params, body }) => call(client, 'interviewLetter', [params.id, body.test_type, body.schedule_at,
       body.timezone_label, body.location_or_link, body.hcga_contact, json(body.required_documents), body.issued_by_employee_id]),
     offeringLetter: ({ client, params, body }) => call(client, 'offeringLetter', [params.id, body.position_title, body.department_id,
@@ -67,6 +72,9 @@ export function recruitmentService(call = defaultCall) {
       return { candidate_name: module.candidate_name, module_key: module.module_key, test_type: module.test_type }
     },
     submitTestModule: async ({ client, params, body }) => {
+      if (params.moduleKey !== 'pauli' && Object.keys(body.answers).length > 300) {
+        throw new LoginError(400, 'INVALID_REQUEST')
+      }
       const result = await call(client, 'submitTestModule', [params.token, params.moduleKey, json(body.answers)])
       return { done: result.done === true, next_module_key: result.next_module_key ?? null }
     }

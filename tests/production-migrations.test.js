@@ -5,11 +5,11 @@ import { baselineHashes, ledgerMatches, prepareProductionMigration, productionMi
   from '../scripts/production-migrations.mjs'
 
 describe('production migration preparation', () => {
-  it('covers the ordered source migrations through 038 without modifying source', async () => {
+  it('covers the ordered source migrations through 039 without modifying source', async () => {
     const files = await productionMigrations()
-    expect(files).toHaveLength(38)
+    expect(files).toHaveLength(39)
     expect(files[32].filename).toBe('033_leave_interval_conflict.sql')
-    expect(files.at(-1).filename).toBe('038_hcga_employee_assessment.sql')
+    expect(files.at(-1).filename).toBe('039_recruitment_interview_api.sql')
     expect(files.filter(file => file.sql.includes('armada_app_dev'))).toEqual([])
     expect(files.filter(file => /current_database\(\)\s*<>\s*'armada_ass_dev'/.test(file.sql))).toEqual([])
     expect(files.every(file => /^[a-f0-9]{64}$/.test(file.sourceHash))).toBe(true)
