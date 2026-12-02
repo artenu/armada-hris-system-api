@@ -5,9 +5,9 @@ import { baselineHashes, ledgerMatches, prepareProductionMigration, productionMi
   from '../scripts/production-migrations.mjs'
 
 describe('production migration preparation', () => {
-  it('covers the ordered source migrations through 054 without modifying source', async () => {
+  it('covers the ordered source migrations through 055 without modifying source', async () => {
     const files = await productionMigrations()
-    expect(files).toHaveLength(54)
+    expect(files).toHaveLength(55)
     expect(files[32].filename).toBe('033_leave_interval_conflict.sql')
     expect(files[38].filename).toBe('039_recruitment_interview_api.sql')
     expect(files[46].filename).toBe('047_supabase_assessment_recap_finalize_guard.sql')
@@ -17,10 +17,19 @@ describe('production migration preparation', () => {
     expect(files[50].filename).toBe('051_kpi_target_overachievement.sql')
     expect(files[51].filename).toBe('052_kpi_archive_summary_scope.sql')
     expect(files[52].filename).toBe('053_hcga_leave_cancel_and_geofence_admin.sql')
-    expect(files.at(-1).filename).toBe('054_deposit_recalculation_idempotent.sql')
+    expect(files[53].filename).toBe('054_deposit_recalculation_idempotent.sql')
+    expect(files.at(-1).filename).toBe('055_recruitment_disable_pauli_catalog.sql')
     expect(files.filter(file => file.sql.includes('armada_app_dev'))).toEqual([])
     expect(files.filter(file => /current_database\(\)\s*<>\s*'armada_ass_dev'/.test(file.sql))).toEqual([])
     expect(files.every(file => /^[a-f0-9]{64}$/.test(file.sourceHash))).toBe(true)
+  })
+
+  it('leaves DISC/Pauli out of the online test catalog for new candidate links', async () => {
+    const files = await productionMigrations()
+    const catalog = files.filter(file => file.sql.includes('FUNCTION public.hcga_recruitment_test_online_catalog()')).at(-1)
+    expect(catalog.filename).toBe('055_recruitment_disable_pauli_catalog.sql')
+    const modules = [...catalog.sql.matchAll(/\('([a-z]+)', '/g)].map(match => match[1])
+    expect(modules).toEqual(['eq', 'gca', 'wpi', 'sta'])
   })
 
   it('requires an explicit production database guard and retains SQL atomicity', () => {
