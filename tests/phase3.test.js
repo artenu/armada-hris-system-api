@@ -115,6 +115,21 @@ describe('Phase 3 operation layer', () => {
     expect((await app.inject({ url: '/api/office-vehicles/history?only_mine=yes', headers: auth() })).statusCode).toBe(400)
     expect((await app.inject({ url: '/api/kpi/periods/not-a-uuid/detail', headers: auth() })).statusCode).toBe(400)
   })
+  it('creates KPI periods through a fixed HCGA-only route', async () => {
+    const route = tables.kpi.find(r => r.method === 'POST' && r.url === '/api/kpi/periods')
+    expect(route.access).toBe('hcga')
+    expect(route.sql).toBe('SELECT public.create_kpi_period(p_start=>$1::date,p_end=>$2::date,p_code=>$3::text) AS result')
+    db.viewer = viewers.employee
+    expect((await app.inject({ method: 'POST', url: '/api/kpi/periods', headers: auth(), payload: { start: '2026-11-01', end: '2026-11-30' } })).statusCode).toBe(403)
+    expect(sqlCalls()).toHaveLength(0)
+    db.viewer = viewers.hcga; db.result = other; db.calls = []
+    const created = await app.inject({ method: 'POST', url: '/api/kpi/periods', headers: auth(), payload: { start: '2026-11-01', end: '2026-11-30', code: null } })
+    expect(created.statusCode).toBe(200)
+    expect(sqlCalls()[0]).toEqual([route.sql, ['2026-11-01', '2026-11-30', null]])
+    for (const bad of [{ start: '2026-02-30', end: '2026-03-29' }, { start: '2026-11-01', end: '2026-11-30', period_id: id }]) {
+      expect((await app.inject({ method: 'POST', url: '/api/kpi/periods', headers: auth(), payload: bad })).statusCode).toBe(400)
+    }
+  })
   it('normalizes legacy SQL errors without leaking constraint names', async () => {
     db.viewer = viewers.hcga
     db.error = Object.assign(new Error('new row violates check constraint "fleet_service_orders_service_type_check"'), { code: '23514' })
@@ -190,5 +205,32 @@ describe('migration 032', () => {
     expect(sql).toMatch(/d\.file_path IS NOT NULL AND d\.deleted_at IS NULL/)
     expect(sql).toMatch(/IF NOT public\.fleet_can_view\(\) THEN RAISE EXCEPTION 'Akses ditolak'/)
     expect(sql).not.toMatch(/GRANT|REVOKE|DROP|DELETE FROM|ALTER TABLE/i)
+  })
+})
+
+describe('migration 052', () => {
+  const sql = readFileSync(new URL('../database/migrations/052_kpi_archive_summary_scope.sql', import.meta.url), 'utf8')
+  it('scopes the KPI archive summary to the documents the caller may see, without changing grants', () => {
+    expect(sql).toMatch(/current_database\(\) NOT IN \('armada_ass_dev','armada_ass_staging'\)/)
+    expect(sql).toMatch(/CREATE OR REPLACE FUNCTION public\.get_kpi_operational_workspace\(\)/)
+    const summary = sql.slice(sql.indexOf("'published_periods'"))
+    expect(summary).toMatch(/where r\.status in\('published','acknowledged'\)\s+and\(v_admin or v_director or r\.employee_id=v_me or r\.manager_id_snapshot=v_me\)/)
+    // The document list keeps its legacy access rule.
+    expect(sql).toContain("and(v_admin or r.employee_id=v_me or r.manager_id_snapshot=v_me or(v_director and r.status in('published','acknowledged')))")
+    expect(sql.slice(sql.indexOf('BEGIN;'))).not.toMatch(/GRANT|REVOKE|DROP|DELETE FROM|ALTER TABLE/i)
+  })
+})
+
+describe('migration 051', () => {
+  const sql = readFileSync(new URL('../database/migrations/051_kpi_target_overachievement.sql', import.meta.url), 'utf8')
+  it('lets realisation exceed target up to the legacy 120% cap with readable errors, without touching data or grants', () => {
+    expect(sql).toMatch(/current_database\(\) NOT IN \('armada_ass_dev','armada_ass_staging'\)/)
+    expect(sql).toContain("CHECK (actual >= 0 AND (unit IS DISTINCT FROM '%' OR actual <= 120))")
+    expect(sql).toMatch(/CREATE OR REPLACE FUNCTION public\.save_kpi_target_items\(p_review_id uuid, p_parameter_id uuid, p_items jsonb\)/)
+    expect(sql).toContain("if v_unit='%' and v_actual>120 then raise exception 'Realisasi \"%\" maksimal 120%%")
+    expect(sql).toContain('tidak boleh negatif')
+    // The legacy achievement formula is kept verbatim, including its 120% cap.
+    expect(sql).toContain('least(120,actual/target_value*100)')
+    expect(sql).not.toMatch(/GRANT|REVOKE|DELETE FROM|UPDATE public\.kpi_cycle_target_items SET actual\s*=\s*[0-9]/i)
   })
 })

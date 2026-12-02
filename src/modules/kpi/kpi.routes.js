@@ -22,6 +22,8 @@ export const kpiRouteTable = [
   // Operational cycle (KpiOperationalFlow)
   op('GET', '/api/kpi/operational-workspace', 'member', 'get_kpi_operational_workspace', ''),
   op('GET', '/api/kpi/periods/:id/detail', 'member', 'get_kpi_period_detail', 'p_period_id:uuid@id,p_employee_id:uuid'),
+  // ASS addition (050): replaces the Supabase pg_cron auto_create_kpi_period job.
+  op('POST', '/api/kpi/periods', 'hcga', 'create_kpi_period', 'p_start:date,p_end:date,p_code:text'),
   op('POST', '/api/kpi/periods/:id/open', 'hcga', 'open_kpi_operational_period', 'p_period_id:uuid@id'),
   op('POST', '/api/kpi/periods/:id/finalize', 'hcga', 'finalize_kpi_period', 'p_period_id:uuid@id'),
   op('GET', '/api/kpi/target-items/:id/evidence', 'member', 'get_kpi_evidence_entries', 'p_target_item_id:uuid@id'),

@@ -94,3 +94,23 @@ it('routes shift, pattern, override and period actions to fixed V17 functions', 
   expect((await send('POST', '/api/attendance/admin/periods', { period_month: '2026-11-15' })).statusCode).toBe(400)
   expect((await send('POST', '/api/attendance/admin/pattern-assignments', { employee_ids: [], pattern_id: id, calendar_id: null, effective_from: '2026-10-01', effective_until: null })).statusCode).toBe(400)
 })
+
+it('manages attendance points through HCGA-only fixed functions with bounded radius', async () => {
+  const point = { id: null, code: 'KTR-JKT', name: 'Kantor Jakarta', work_location_id: id, latitude: -6.19, longitude: 106.77, radius_m: 150, is_active: true }
+  expect((await send('GET', '/api/attendance/admin/geofences')).statusCode).toBe(403)
+  expect((await send('POST', '/api/attendance/admin/geofences', point)).statusCode).toBe(403)
+  expect(business()).toEqual([])
+  state.viewer = { ...state.viewer, hcga: true }
+  state.result = { geofences: [], locations: [{ id, active_employees: 3, active_geofences: 0 }] }
+  expect((await send('GET', '/api/attendance/admin/geofences')).json().result.locations[0].active_geofences).toBe(0)
+  expect((await send('GET', `/api/attendance/admin/geofences/${id}/history`)).statusCode).toBe(200)
+  state.result = id
+  expect((await send('POST', '/api/attendance/admin/geofences', point)).statusCode).toBe(200)
+  const [sql, values] = business().find(([text]) => text.includes('upsert_geofence('))
+  expect(sql).toContain('p_radius_m=>$7::integer')
+  expect(values).toEqual([null, 'KTR-JKT', 'Kantor Jakarta', id, -6.19, 106.77, 150, true])
+  expect(business().map(([text]) => /public\.([a-z_]+)\(/.exec(text)[1])).toEqual(['api_attendance_geofences', 'api_attendance_geofence_history', 'upsert_geofence'])
+  for (const bad of [{ radius_m: 30 }, { radius_m: 1500 }, { latitude: 95 }, { code: null }, { work_location_id: 'x' }]) {
+    expect((await send('POST', '/api/attendance/admin/geofences', { ...point, ...bad })).statusCode).toBe(400)
+  }
+})

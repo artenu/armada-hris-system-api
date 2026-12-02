@@ -19,8 +19,10 @@ export function financialOperation(method, url, access, fn, args = '') {
       if (arg.name === 'p_payload' && (Array.isArray(value) || !value || !Object.keys(value).length)) throw new LoginError(400, 'INVALID_REQUEST')
     }
     if (fn === 'advance_payroll_status' && !['calculated','approved','paid'].includes(values.status)) throw new LoginError(400, 'INVALID_REQUEST')
+    if (fn === 'create_guided_payroll' && !['ARMADA','ARTHA'].includes(values.group)) throw new LoginError(400, 'INVALID_REQUEST')
+    if (fn === 'set_payroll_direct_deduction' && !(values.amount >= 0 && values.amount <= 1e12)) throw new LoginError(400, 'INVALID_REQUEST')
     if (fn === 'set_employee_deposit_account' && !['active','excluded','refund_due','refunded'].includes(values.status)) throw new LoginError(400, 'INVALID_REQUEST')
-    if (fn === 'create_employee_loan' && !['single','installment'].includes(values.repayment_type)) throw new LoginError(400, 'INVALID_REQUEST')
+    if ((fn === 'create_employee_loan' || fn === 'update_employee_loan') && !['single','installment'].includes(values.repayment_type)) throw new LoginError(400, 'INVALID_REQUEST')
   }
   return operation({ method, url, access, fn, args, guard })
 }

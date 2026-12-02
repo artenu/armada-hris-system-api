@@ -71,6 +71,10 @@ it.each([
  const db=repo();db.call.mockRejectedValue(Object.assign(new Error(message),{code:'P0001'}));
  await expect(operate(userId,{action:'preview'},{},db,async()=>user)).rejects.toMatchObject({statusCode,code});
 })
+it('reports a correction for a day without attendance data as ATTENDANCE_DAY_MISSING, not NOT_FOUND',()=>{
+ expect(operationError(Object.assign(new Error('Data absensi pada tanggal tersebut belum tersedia'),{code:'P0001'}))).toMatchObject({statusCode:422,code:'ATTENDANCE_DAY_MISSING'})
+ expect(operationError(Object.assign(new Error('Pengajuan tidak ditemukan'),{code:'P0001'}))).toMatchObject({statusCode:404,code:'NOT_FOUND'})
+})
 it('suppresses unknown SQL errors',()=>{expect(operationError(Object.assign(new Error('private SQL payroll/password detail'),{code:'23505'}))).toMatchObject({statusCode:500,code:'OPERATIONS_UNAVAILABLE'});})
 it('rejects identities, raw payloads, invalid dates and out-of-range times',()=>{
  expect(requestSchema.safeParse({type_code:'DEV_SERVICE',title:'DEV',details:'DEV',payload:{leave_type:'annual'}}).success).toBe(false);

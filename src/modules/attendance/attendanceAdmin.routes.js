@@ -82,7 +82,18 @@ export const attendanceAdminRouteTable = [
       if (input.values.end_date < input.values.start_date) throw new LoginError(400, 'INVALID_REQUEST') } }),
   op('POST', `${base}/recalculate`, 'recalculate_attendance_after_schedule', 'p_start:date,p_end:date', { guard: input => {
     required('start', 'end')(input); if (input.values.end < input.values.start) throw new LoginError(400, 'INVALID_REQUEST')
-  } })
+  } }),
+  // Attendance points (migration 053): list with location coverage, change history,
+  // and the validated V17 upsert that now records who changed what.
+  op('GET', `${base}/geofences`, 'api_attendance_geofences'),
+  op('GET', `${base}/geofences/:id/history`, 'api_attendance_geofence_history', 'p_geofence_id:uuid@id'),
+  op('POST', `${base}/geofences`, 'upsert_geofence',
+    'p_id:uuid,p_code:text,p_name:text,p_work_location_id:uuid,p_latitude:numeric,p_longitude:numeric,p_radius_m:integer,p_is_active:boolean',
+    { guard: input => {
+      required('code', 'name', 'work_location_id', 'latitude', 'longitude', 'radius_m', 'is_active')(input)
+      const { latitude, longitude, radius_m: radius } = input.values
+      if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || radius < 50 || radius > 1000) throw new LoginError(400, 'INVALID_REQUEST')
+    } })
 ]
 
 export async function attendanceAdminRoutes(app) {

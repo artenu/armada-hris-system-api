@@ -87,6 +87,24 @@ it('limits V17 leave balance and control card reports to HCGA', async () => {
   expect((await app.inject({ url: '/api/leave/employees/not-a-uuid/card?year=2026', headers: headers() })).statusCode).toBe(400)
 })
 
+it('lets only HCGA cancel an approved leave, with a required reason', async () => {
+  const cancel = payload => app.inject({ method: 'POST', url: `/api/leave/requests/${id}/hcga-cancel`, headers: headers(), payload })
+  expect((await cancel({ reason: 'Atasan salah setujui' })).statusCode).toBe(403)
+  expect((await app.inject({ url: '/api/leave/approved?year=2026', headers: headers() })).statusCode).toBe(403)
+  expect(state.calls.some(([sql]) => sql.includes('ops_hcga_cancel_leave('))).toBe(false)
+  state.viewer = { ...state.viewer, hcga: true }
+  state.result = [{ id, request_no: 'CUTI-1', leave_type: 'annual' }]
+  expect((await app.inject({ url: '/api/leave/approved?year=2026', headers: headers() })).json().result[0].request_no).toBe('CUTI-1')
+  expect(state.calls.some(([sql, values]) => sql.includes('api_hcga_approved_leaves($1::integer)') && values[0] === 2026)).toBe(true)
+  state.result = { status: 'cancelled', balance_released: 2, attendance_days_recalculated: 1, future_days_cleared: 1, payroll_recalc_needed: false }
+  const response = await cancel({ reason: 'Atasan salah setujui' })
+  expect(response.statusCode).toBe(200)
+  expect(response.json().result.balance_released).toBe(2)
+  expect(state.calls.some(([sql, values]) => sql === 'SELECT public.ops_hcga_cancel_leave($1::uuid,$2::text) AS result' && values[0] === id && values[1] === 'Atasan salah setujui')).toBe(true)
+  expect((await cancel({ reason: 'abc' })).statusCode).toBe(400)
+  expect((await cancel({ reason: 'Alasan cukup', employee_id: id })).statusCode).toBe(400)
+})
+
 it('returns only summary fields from the existing Director function', async () => {
   state.viewer = { ...state.viewer, director: true }
   state.result = { selected_period_id: id, headcount: { active: 3 }, attendance: { present: 2 },

@@ -26,4 +26,12 @@ export async function operationsRoutes(app) {
  app.get('/api/leave/employees/:id/card', { preHandler:authenticate, handler:domainController({ access:'hcga',
    params:idSchema, query:reportYear, handler:async ({ client,params,query }) =>
      (await client.query('SELECT public.get_employee_leave_card($1::uuid,$2::integer) AS result',[params.id,query.year])).rows[0].result }) })
+ // HCGA cancels an approved leave (migration 053): restores annual balance, recalculates
+ // the leave days from recorded punches; refused for locked periods or approved payroll.
+ app.get('/api/leave/approved', { preHandler:authenticate, handler:domainController({ access:'hcga', query:reportYear,
+   handler:async ({ client,query }) => ({ result:(await client.query('SELECT public.api_hcga_approved_leaves($1::integer) AS result',[query.year])).rows[0].result }) }) })
+ const hcgaCancel = z.object({ reason: z.string().trim().min(5).max(2000) }).strict()
+ app.post('/api/leave/requests/:id/hcga-cancel', { preHandler:authenticate, handler:domainController({ access:'hcga',
+   params:idSchema, body:hcgaCancel, handler:async ({ client,params,body }) =>
+     ({ result:(await client.query('SELECT public.ops_hcga_cancel_leave($1::uuid,$2::text) AS result',[params.id,body.reason])).rows[0].result }) }) })
 }

@@ -80,6 +80,56 @@ describe('Phase 4 fixed financial API', () => {
     expect(invalid.statusCode).toBe(400)
   })
 
+  it('creates guided payroll for an explicit ARMADA or ARTHA group only', async () => {
+    db.viewer = { ...employee, hcga: true }
+    db.result = { target_run_id: id, payroll_group: 'ARTHA' }
+    const response = await app.inject({ method: 'POST', url: '/api/payroll/runs', headers: auth(), payload: { start: '2026-11-26', end: '2026-12-25', group: 'ARTHA' } })
+    expect(response.statusCode).toBe(200)
+    expect(sqlCalls()[0][0]).toBe('SELECT public.create_guided_payroll(p_start=>$1::date,p_end=>$2::date,p_group=>$3::text) AS result')
+    expect(sqlCalls()[0][1]).toEqual(['2026-11-26', '2026-12-25', 'ARTHA'])
+    for (const group of [undefined, 'armada', 'OTHER']) {
+      const invalid = await app.inject({ method: 'POST', url: '/api/payroll/runs', headers: auth(), payload: { start: '2026-11-26', end: '2026-12-25', group } })
+      expect(invalid.statusCode).toBe(400)
+    }
+    expect(sqlCalls()).toHaveLength(1)
+  })
+
+  it('sets a direct deduction and a zero-pay note through fixed HCGA functions', async () => {
+    db.viewer = { ...employee, hcga: true }
+    db.result = { deleted: false, amount: 50000 }
+    const saved = await app.inject({ method: 'PUT', url: `/api/payroll/runs/${id}/direct-deductions`, headers: auth(), payload: { employee_id: other, amount: 50000, note: 'Ganti rugi seragam' } })
+    expect(saved.statusCode).toBe(200)
+    expect(sqlCalls()[0][0]).toContain('public.set_payroll_direct_deduction(p_run_id=>$1::uuid,p_employee_id=>$2::uuid,p_amount=>$3::numeric,p_note=>$4::text)')
+    expect(sqlCalls()[0][1]).toEqual([id, other, 50000, 'Ganti rugi seragam'])
+    const removed = await app.inject({ method: 'PUT', url: `/api/payroll/runs/${id}/direct-deductions`, headers: auth(), payload: { employee_id: other, amount: 0 } })
+    expect(removed.statusCode).toBe(200)
+    expect((await app.inject({ method: 'PUT', url: `/api/payroll/runs/${id}/direct-deductions`, headers: auth(), payload: { employee_id: other, amount: -1, note: 'Tidak valid' } })).statusCode).toBe(400)
+    const note = await app.inject({ method: 'PUT', url: `/api/payroll/results/${id}/zero-pay-note`, headers: auth(), payload: { note: 'Cuti di luar tanggungan' } })
+    expect(note.statusCode).toBe(200)
+    expect(sqlCalls().at(-1)[0]).toContain('public.set_payroll_zero_pay_note(p_result_id=>$1::uuid,p_note=>$2::text)')
+    user.value.roles = [{ role: 'employee' }]
+    db.viewer = employee
+    expect((await app.inject({ method: 'PUT', url: `/api/payroll/runs/${id}/direct-deductions`, headers: auth(), payload: { employee_id: other, amount: 1, note: 'Bukan HCGA' } })).statusCode).toBe(403)
+  })
+
+  it('edits and cancels an employee loan through fixed HCGA functions', async () => {
+    db.viewer = { ...employee, hcga: true }
+    db.result = { id, affected_runs: [] }
+    const edited = await app.inject({ method: 'PUT', url: `/api/deposits/loans/${id}`, headers: auth(), payload: {
+      principal_amount: 400000, repayment_type: 'installment', installment_count: 4, installment_amount: 0, start_period: '2026-11-26', note: 'Koreksi nominal kasbon' } })
+    expect(edited.statusCode).toBe(200)
+    expect(sqlCalls()[0][0]).toBe('SELECT public.update_employee_loan(p_loan_id=>$1::uuid,p_principal_amount=>$2::numeric,p_repayment_type=>$3::text,p_installment_count=>$4::integer,p_installment_amount=>$5::numeric,p_start_period=>$6::date,p_note=>$7::text) AS result')
+    expect(sqlCalls()[0][1]).toEqual([id, 400000, 'installment', 4, 0, '2026-11-26', 'Koreksi nominal kasbon'])
+    expect((await app.inject({ method: 'PUT', url: `/api/deposits/loans/${id}`, headers: auth(), payload: {
+      principal_amount: 400000, repayment_type: 'weekly', installment_count: 4, installment_amount: 0, start_period: '2026-11-26', note: 'Jenis salah' } })).statusCode).toBe(400)
+    const cancelled = await app.inject({ method: 'POST', url: `/api/deposits/loans/${id}/cancel`, headers: auth(), payload: { reason: 'Salah input karyawan' } })
+    expect(cancelled.statusCode).toBe(200)
+    expect(sqlCalls().at(-1)[0]).toBe('SELECT public.cancel_employee_loan(p_loan_id=>$1::uuid,p_reason=>$2::text) AS result')
+    expect((await app.inject({ method: 'POST', url: `/api/deposits/loans/${id}/cancel`, headers: auth(), payload: {} })).statusCode).toBe(400)
+    db.viewer = employee
+    expect((await app.inject({ method: 'POST', url: `/api/deposits/loans/${id}/cancel`, headers: auth(), payload: { reason: 'Bukan HCGA' } })).statusCode).toBe(403)
+  })
+
   it('blocks password-change-required users before the SQL function', async () => {
     user.value.must_change_password = true
     const response = await app.inject({ method: 'GET', url: '/api/me/payroll/slips', headers: auth() })

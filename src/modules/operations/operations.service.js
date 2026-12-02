@@ -3,7 +3,10 @@ import * as repository from './operations.repository.js'
 export const isHcga = user => user.roles.some(role => role.role==='super_admin' || (role.role==='function_admin' && role.function_code==='HCGA'))
 const rules = [
  [/^OPS_FORBIDDEN$|^Hanya atasan|^Tidak memiliki akses|^Hanya HCGA/,403,'FORBIDDEN'],
- [/^OPS_NOT_FOUND$|^Pengajuan tidak ditemukan|^Data absensi pada tanggal|^Data kehadiran asal/,404,'NOT_FOUND'],
+ // A correction needs an existing daily record; reporting this as NOT_FOUND read
+ // "Pengajuan ... tidak ditemukan" to the employee, which hid what to do next.
+ [/^Data absensi pada tanggal/,422,'ATTENDANCE_DAY_MISSING'],
+ [/^OPS_NOT_FOUND$|^Pengajuan tidak ditemukan|^Data kehadiran asal/,404,'NOT_FOUND'],
  [/^Akun belum terhubung/,422,'EMPLOYEE_NOT_LINKED'],
  [/^Masih ada pengajuan koreksi aktif/,409,'CORRECTION_ALREADY_PENDING'],
  [/^Periode absensi sudah dikunci/,409,'ATTENDANCE_PERIOD_LOCKED'],
